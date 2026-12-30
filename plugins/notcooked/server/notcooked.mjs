@@ -13226,14 +13226,16 @@ function packageName(source) {
   const parts2 = source.split("/");
   return source.startsWith("@") ? parts2.slice(0, 2).join("/") : parts2[0] ?? source;
 }
-var JS_EXTS, NODE_BUILTINS, ProjectGraph;
+var import_ignore2, JS_EXTS, NODE_BUILTINS, ProjectGraph;
 var init_graph = __esm({
   "packages/core/dist/graph.js"() {
     "use strict";
+    import_ignore2 = __toESM(require_ignore(), 1);
     init_config();
     init_python2();
     init_store();
     init_util();
+    init_walk();
     JS_EXTS = [".ts", ".tsx", ".mts", ".cts", ".d.ts", ".js", ".jsx", ".mjs", ".cjs", ".json", ".vue", ".svelte", ".astro"];
     NODE_BUILTINS = new Set(builtinModules.map((m) => m.replace(/^node:/, "")));
     ProjectGraph = class _ProjectGraph {
@@ -13316,6 +13318,47 @@ var init_graph = __esm({
           this.existsCache.set(key2, v);
         }
         return v;
+      }
+      gitignores = /* @__PURE__ */ new Map();
+      gitignoreOf(dir) {
+        let ig = this.gitignores.get(dir);
+        if (ig === void 0) {
+          const rel = dir ? `${dir}/.gitignore` : ".gitignore";
+          ig = this.exists(rel) ? (0, import_ignore2.default)().add(this.read(rel)) : null;
+          this.gitignores.set(dir, ig);
+        }
+        return ig;
+      }
+      /**
+       * Is a path that is not on disk one that a build creates? True inside a build folder that is not there yet,
+       * and for what git ignores. A project that was just downloaded has none of these. A folder ends in "/".
+       */
+      madeByBuild(rel) {
+        const parts2 = rel.split("/");
+        const at = parts2.findIndex((p) => SKIP_DIRS.has(p));
+        if (at >= 0 && !this.dirExists(parts2.slice(0, at + 1).join("/")))
+          return true;
+        for (let i2 = 0; i2 < parts2.length - 1 || i2 === 0; i2++) {
+          const sub = parts2.slice(i2).join("/");
+          if (sub && this.gitignoreOf(parts2.slice(0, i2).join("/"))?.ignores(sub))
+            return true;
+        }
+        return false;
+      }
+      /** What to say about a JavaScript import that leads to none of these paths. */
+      noJsFile(fromFile, bases) {
+        const ts = /\.[mc]?tsx?$/.test(fromFile);
+        const built = bases.some((base2) => {
+          if (!base2 || base2 === "." || base2.startsWith(".."))
+            return false;
+          const stem2 = ts ? base2.replace(/\.[mc]?jsx?$/, "") : base2;
+          const files2 = ts ? [`${stem2}.ts`, `${stem2}.tsx`, ...stem2 === base2 ? [base2] : []] : /\.[mc]?jsx?$/.test(base2) ? [base2] : [base2, `${base2}.js`];
+          return [`${stem2}/`, ...files2].some((p) => this.madeByBuild(p));
+        });
+        return built ? { kind: "unknown" } : { kind: "local", missing: true };
+      }
+      noPyModule(base2) {
+        return this.madeByBuild(`${base2}.py`) || this.madeByBuild(`${base2}/`) ? { kind: "unknown" } : { kind: "local", missing: true };
       }
       // ---------- manifests ----------
       loadPackageJson(rel) {
@@ -13513,8 +13556,9 @@ var init_graph = __esm({
           const joined = path8.posix.normalize(source.startsWith("/") ? source.slice(1) : path8.posix.join(path8.posix.dirname(fromFile), source));
           if (joined.startsWith(".."))
             return { kind: "unknown" };
-          const target = this.tryJsFile(joined.replace(/\/$/, ""));
-          return target ? { kind: "local", target } : { kind: "local", missing: true };
+          const base2 = joined.replace(/\/$/, "");
+          const target = this.tryJsFile(base2);
+          return target ? { kind: "local", target } : this.noJsFile(fromFile, [base2]);
         }
         if (/^[a-z]+:/i.test(source) || source.startsWith("#") || source.startsWith("$")) {
           const bare2 = source.replace(/^node:/, "");
@@ -13531,7 +13575,7 @@ var init_graph = __esm({
                   return { kind: "local", target };
               }
               if (!this.depsFor(fromFile).has(packageName(source)))
-                return { kind: "local", missing: true };
+                return this.noJsFile(fromFile, p.targets.map((t) => t.replace("*", middle)));
             }
           }
           if (ts.baseUrl !== void 0) {
@@ -13588,7 +13632,7 @@ var init_graph = __esm({
             return { kind: "unknown" };
           const modPath = imp.source ? path8.posix.join(dir2, imp.source.replace(/\./g, "/")) : dir2;
           const target = this.pyModule(modPath === "." ? "" : modPath) ?? (modPath === "." || modPath === "" ? "." : void 0);
-          return target ? { kind: "local", target } : { kind: "local", missing: true };
+          return target ? { kind: "local", target } : this.noPyModule(modPath);
         }
         const top = imp.source.split(".")[0] ?? "";
         if (!top)
@@ -13609,7 +13653,7 @@ var init_graph = __esm({
           if (this.pyModule(base2)) {
             const full = r ? `${r}/${imp.source.replace(/\./g, "/")}` : imp.source.replace(/\./g, "/");
             const target = this.pyModule(full);
-            return target ? { kind: "local", target } : { kind: "local", missing: true };
+            return target ? { kind: "local", target } : this.noPyModule(full);
           }
         }
         return { kind: "package", pkg: top };
@@ -19544,7 +19588,7 @@ async function scanProject(root, opts = {}) {
       ruleErrors.push({ rule: rule.id, error: err2 instanceof Error ? err2.message : String(err2) });
     }
   }
-  const fileSuppressions = config2.suppressions.filter((s) => s.rule && s.path && s.reason).map((s) => ({ ...s, ig: (0, import_ignore2.default)().add(s.path) }));
+  const fileSuppressions = config2.suppressions.filter((s) => s.rule && s.path && s.reason).map((s) => ({ ...s, ig: (0, import_ignore3.default)().add(s.path) }));
   const findings = [];
   const suppressed = [];
   const invalid = [];
@@ -19600,11 +19644,11 @@ async function scanProject(root, opts = {}) {
     ms: Math.round(performance.now() - started)
   };
 }
-var import_ignore2, BASELINE_FILE, PENALTY, INLINE;
+var import_ignore3, BASELINE_FILE, PENALTY, INLINE;
 var init_scan = __esm({
   "packages/core/dist/scan.js"() {
     "use strict";
-    import_ignore2 = __toESM(require_ignore(), 1);
+    import_ignore3 = __toESM(require_ignore(), 1);
     init_config();
     init_graph();
     init_indexer();
@@ -20139,7 +20183,7 @@ async function auditProject(root, opts = {}) {
   const base2 = await scanProject(root, { fullIndex: true, online: opts.online, onStage: opts.onStage });
   const graph = ProjectGraph.load(root);
   opts.onStage?.(opts.history === false ? "checking the packages" : "searching the git history");
-  const ignored = (0, import_ignore3.default)().add(config2.ignore);
+  const ignored = (0, import_ignore4.default)().add(config2.ignore);
   const [history, dependencies] = await Promise.all([
     opts.history === false ? { checked: false, commits: 0, leaks: [], note: "The git history was left out." } : scanHistory(root, { current: texts(graph), ignore: (f) => ignored.ignores(f) }),
     opts.online ? checkDependencies(root, [...graph.files.keys()].filter((f) => /(^|\/)(?:package\.json|pyproject\.toml|Pipfile)$/.test(f)).map((f) => f.includes("/") ? path18.posix.dirname(f) : ""), [...graph.files.keys()].filter((f) => /(^|\/)requirements[\w.-]*\.txt$/.test(f)), opts.fetch) : { checked: false, packages: 0, files: [], vulnerable: [], note: "Not checked for known vulnerabilities. Use the online option (--online) to check them; that sends package names and versions to osv.dev, npm and PyPI." }
@@ -20170,7 +20214,7 @@ async function auditProject(root, opts = {}) {
     })
   ];
   opts.onStage?.("listing the places to read");
-  const accepted = config2.suppressions.filter((s) => s.rule && s.path && s.reason).map((s) => ({ ...s, ig: (0, import_ignore3.default)().add(s.path) }));
+  const accepted = config2.suppressions.filter((s) => s.rule && s.path && s.reason).map((s) => ({ ...s, ig: (0, import_ignore4.default)().add(s.path) }));
   const findings = [...base2.findings];
   const suppressed = [...base2.suppressed];
   for (const f of extra) {
@@ -20276,11 +20320,11 @@ function reviewMarkdown(a) {
     out3.push(`## ${r.what}`, "", `\`${r.file}:${r.line}\` ${r.why}`, "", ...r.questions.map((q) => `- [ ] ${q}`), "");
   return out3.join("\n");
 }
-var import_ignore3, AUDIT_CHECKS, OTHER_LANGUAGES;
+var import_ignore4, AUDIT_CHECKS, OTHER_LANGUAGES;
 var init_audit = __esm({
   "packages/core/dist/audit.js"() {
     "use strict";
-    import_ignore3 = __toESM(require_ignore(), 1);
+    import_ignore4 = __toESM(require_ignore(), 1);
     init_config();
     init_dependencies();
     init_graph();

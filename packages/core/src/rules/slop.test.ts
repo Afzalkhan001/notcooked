@@ -76,6 +76,41 @@ describe('missing-module', () => {
   });
 });
 
+describe('missing-module before a build', () => {
+  const alias = JSON.stringify({ compilerOptions: { paths: { '@/*': ['./src/*'] } } });
+
+  it('accepts build output and generated files that are not there yet', async () => {
+    const fs = await findings(
+      {
+        '.gitignore': '/src/generated/\n*.gen.ts\nsettings.local.js\n*_pb2.py\n',
+        'packages/ui/.gitignore': 'types\n',
+        'tsconfig.json': alias,
+        'scripts/run.mjs': "import { scan } from '../packages/core/dist/index.js';\nimport local from './settings.local.js';\n",
+        'src/db.ts': "import { PrismaClient } from './generated/prisma/client';\nimport { PrismaClient as P } from '@/generated/prisma';\nimport { routeTree } from './routeTree.gen';\nimport type { Db } from './generated';\n",
+        'packages/ui/src/a.ts': "import type { Theme } from '../types/theme';\n",
+        'api/__init__.py': '',
+        'api/main.py': 'from .orders_pb2 import Order\n',
+      },
+      ['missing-module'],
+    );
+    expect(at(fs)).toEqual([]);
+  });
+
+  it('still flags made-up files, also when compiled .js files are ignored or the build is there', async () => {
+    const fs = await findings(
+      {
+        '.gitignore': '*.js\n*.js.map\n/generated/\n',
+        'tsconfig.json': alias,
+        'src/a.ts': "import { x } from './helper.js';\nimport { y } from './helper';\nimport { z } from '@/lib/money';\nimport { g } from './generated/client';\n",
+        'dist/index.js': 'export const real = 1;\n',
+        'scripts/run.mjs': "import { real } from '../dist/index.mjs';\nimport { gone } from '../dist/gone.mjs';\n",
+      },
+      ['missing-module'],
+    );
+    expect(at(fs)).toEqual(['scripts/run.mjs:1', 'scripts/run.mjs:2', 'src/a.ts:1', 'src/a.ts:2', 'src/a.ts:3', 'src/a.ts:4']);
+  });
+});
+
 describe('missing-export', () => {
   it('flags names a module does not export', async () => {
     const fs = await findings(

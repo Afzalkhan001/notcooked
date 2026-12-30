@@ -2,11 +2,13 @@
 import { readFileSync, statSync } from 'node:fs';
 import { builtinModules } from 'node:module';
 import path from 'node:path';
+import ignore, { type Ignore } from 'ignore';
 import { loadConfig, type NotCookedConfig } from './config.js';
 import { normalizePyName, PY_COMES_WITH, PY_IMPORT_TO_PACKAGE, PY_NAMESPACE_PREFIXES, PYTHON_STDLIB } from './data/python.js';
 import { IndexStore } from './store.js';
 import type { FileRecord, ImportFact } from './types.js';
 import { parseJsonc } from './util.js';
+import { SKIP_DIRS } from './walk.js';
 
 export type ImportKind = 'local' | 'package' | 'builtin' | 'unknown';
 
@@ -128,6 +130,49 @@ export class ProjectGraph {
       this.existsCache.set(key, v);
     }
     return v;
+  }
+
+  private readonly gitignores = new Map<string, Ignore | null>();
+  private gitignoreOf(dir: string): Ignore | null {
+    let ig = this.gitignores.get(dir);
+    if (ig === undefined) {
+      const rel = dir ? `${dir}/.gitignore` : '.gitignore';
+      ig = this.exists(rel) ? ignore().add(this.read(rel)) : null;
+      this.gitignores.set(dir, ig);
+    }
+    return ig;
+  }
+
+  /**
+   * Is a path that is not on disk one that a build creates? True inside a build folder that is not there yet,
+   * and for what git ignores. A project that was just downloaded has none of these. A folder ends in "/".
+   */
+  private madeByBuild(rel: string): boolean {
+    const parts = rel.split('/');
+    const at = parts.findIndex((p) => SKIP_DIRS.has(p));
+    if (at >= 0 && !this.dirExists(parts.slice(0, at + 1).join('/'))) return true;
+    for (let i = 0; i < parts.length - 1 || i === 0; i++) {
+      const sub = parts.slice(i).join('/');
+      if (sub && this.gitignoreOf(parts.slice(0, i).join('/'))?.ignores(sub)) return true;
+    }
+    return false;
+  }
+
+  /** What to say about a JavaScript import that leads to none of these paths. */
+  private noJsFile(fromFile: string, bases: string[]): Resolution {
+    const ts = /\.[mc]?tsx?$/.test(fromFile);
+    const built = bases.some((base) => {
+      if (!base || base === '.' || base.startsWith('..')) return false;
+      // From TypeScript, "./a.js" means a.ts. Many projects ignore every .js file, which says nothing about a.ts.
+      const stem = ts ? base.replace(/\.[mc]?jsx?$/, '') : base;
+      const files = ts ? [`${stem}.ts`, `${stem}.tsx`, ...(stem === base ? [base] : [])] : /\.[mc]?jsx?$/.test(base) ? [base] : [base, `${base}.js`];
+      return [`${stem}/`, ...files].some((p) => this.madeByBuild(p));
+    });
+    return built ? { kind: 'unknown' } : { kind: 'local', missing: true };
+  }
+
+  private noPyModule(base: string): Resolution {
+    return this.madeByBuild(`${base}.py`) || this.madeByBuild(`${base}/`) ? { kind: 'unknown' } : { kind: 'local', missing: true };
   }
 
   // ---------- manifests ----------
@@ -306,8 +351,9 @@ export class ProjectGraph {
     if (source.startsWith('.') || source.startsWith('/')) {
       const joined = path.posix.normalize(source.startsWith('/') ? source.slice(1) : path.posix.join(path.posix.dirname(fromFile), source));
       if (joined.startsWith('..')) return { kind: 'unknown' }; // outside the scanned folder
-      const target = this.tryJsFile(joined.replace(/\/$/, ''));
-      return target ? { kind: 'local', target } : { kind: 'local', missing: true };
+      const base = joined.replace(/\/$/, '');
+      const target = this.tryJsFile(base);
+      return target ? { kind: 'local', target } : this.noJsFile(fromFile, [base]);
     }
     if (/^[a-z]+:/i.test(source) || source.startsWith('#') || source.startsWith('$')) {
       const bare = source.replace(/^node:/, '');
@@ -324,7 +370,7 @@ export class ProjectGraph {
             if (target) return { kind: 'local', target };
           }
           // A path alias that leads nowhere is a missing module, unless the alias also names a real package.
-          if (!this.depsFor(fromFile).has(packageName(source))) return { kind: 'local', missing: true };
+          if (!this.depsFor(fromFile).has(packageName(source))) return this.noJsFile(fromFile, p.targets.map((t) => t.replace('*', middle)));
         }
       }
       if (ts.baseUrl !== undefined) {
@@ -374,7 +420,7 @@ export class ProjectGraph {
       if (dir.startsWith('..')) return { kind: 'unknown' };
       const modPath = imp.source ? path.posix.join(dir, imp.source.replace(/\./g, '/')) : dir;
       const target = this.pyModule(modPath === '.' ? '' : modPath) ?? (modPath === '.' || modPath === '' ? '.' : undefined);
-      return target ? { kind: 'local', target } : { kind: 'local', missing: true };
+      return target ? { kind: 'local', target } : this.noPyModule(modPath);
     }
     const top = imp.source.split('.')[0] ?? '';
     if (!top) return { kind: 'unknown' };
@@ -393,7 +439,7 @@ export class ProjectGraph {
       if (this.pyModule(base)) {
         const full = r ? `${r}/${imp.source.replace(/\./g, '/')}` : imp.source.replace(/\./g, '/');
         const target = this.pyModule(full);
-        return target ? { kind: 'local', target } : { kind: 'local', missing: true };
+        return target ? { kind: 'local', target } : this.noPyModule(full);
       }
     }
     return { kind: 'package', pkg: top };

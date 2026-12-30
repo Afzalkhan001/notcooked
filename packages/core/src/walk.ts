@@ -6,7 +6,8 @@ import path from 'node:path';
 import ignore, { type Ignore } from 'ignore';
 import { toPosix } from './util.js';
 
-const SKIP_DIRS = new Set([
+/** Folders of dependencies and build output, which are never read. */
+export const SKIP_DIRS = new Set([
   'node_modules',
   '.git',
   '.hg',
