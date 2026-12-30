@@ -1,4 +1,5 @@
-# Built files: identical on every system, and left out of diffs.
-plugins/notcooked/server/notcooked.mjs text eol=lf linguist-generated -diff
-plugins/notcooked/THIRD_PARTY_LICENSES.txt text eol=lf linguist-generated -diff
+# Built files: never converted, so they are identical on every system, and left out of diffs.
+# Claude's plugin directory refuses repositories whose attributes rewrite files, such as eol or filter.
+plugins/notcooked/server/notcooked.mjs -text linguist-generated -diff
+plugins/notcooked/THIRD_PARTY_LICENSES.txt -text linguist-generated -diff
 *.wasm binary

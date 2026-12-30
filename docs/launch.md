@@ -20,8 +20,9 @@ The PRD's target is 40% fewer tokens with no drop in task success, over 20 real 
 
 1. Push to GitHub. Several benchmark apps contain `.env` files with fake keys, so secret scanning may raise alerts. Close them as "used in tests".
 2. Check that CI passes, including the `notcooked` job, which runs the Action on this repository. The Action's script has been tested locally, but the Action has never run on GitHub.
-3. Tag a release so other repositories can use the Action. From the first push, anyone who can read the repository can install the Claude Code plugin with the two commands in the README. CI does this on clean Windows and Linux machines after every push, in an old and a new Claude Code. `v0.1.1` is the newest tag. For a later version, change the tag in the README, on the website and in `.github/workflows/example.yml`, then run Actions > Released Action.
-4. Publish the packages in this order. `npm pack --dry-run -w <name>` shows what would be sent.
+3. List the plugin in Claude's directory, so that people find it by searching in Claude instead of needing its address. Open https://claude.ai/directory/manage with a paid Claude account, choose Submit new > Plugin bundle, and enter `Afzalkhan001/notcooked` with the plugin path `plugins/notcooked`. The built server and the `.wasm` parsers are larger than what is checked automatically, so expect a person to review it. [Rules](https://claude.com/docs/plugins/submit.md).
+4. Tag a release so other repositories can use the Action. From the first push, anyone who can read the repository can install the Claude Code plugin with the two commands in the README. CI does this on clean Windows and Linux machines after every push, in an old and a new Claude Code. `v0.1.1` is the newest tag. For a later version, change the tag in the README, on the website and in `.github/workflows/example.yml`, then run Actions > Released Action.
+5. Publish the packages in this order. `npm pack --dry-run -w <name>` shows what would be sent.
 
    ```powershell
    npm run build:packages
@@ -30,10 +31,10 @@ The PRD's target is 40% fewer tokens with no drop in task success, over 20 real 
    npm publish -w @notcooked/lsp
    npm publish -w notcooked
    ```
-5. After that, `notcooked init` can write `npx notcooked ...` instead of this machine's absolute path into `.mcp.json` and the hooks. That change is not made yet.
-6. Create the VS Code Marketplace publisher named in `apps/vscode/package.json`, then upload `apps/vscode/dist/notcooked.vsix`.
-7. Deploy the web app: see [web-app.md](web-app.md).
-8. Publish the website: set `url` and `repository` in `apps/site/site.config.json`, run `npm run release -w notcooked-site`, and upload `apps/site/dist` to any static host.
+6. After that, `notcooked init` can write `npx notcooked ...` instead of this machine's absolute path into `.mcp.json` and the hooks. That change is not made yet.
+7. Create the VS Code Marketplace publisher named in `apps/vscode/package.json`, then upload `apps/vscode/dist/notcooked.vsix`.
+8. Deploy the web app: see [web-app.md](web-app.md).
+9. Publish the website: set `url` and `repository` in `apps/site/site.config.json`, run `npm run release -w notcooked-site`, and upload `apps/site/dist` to any static host.
 
 ## Tell people
 

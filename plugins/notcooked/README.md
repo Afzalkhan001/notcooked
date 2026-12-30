@@ -34,6 +34,11 @@ It needs Claude Code 2.1.139 or newer (`claude --version`, `claude update`).
 
 The plugin does not install a git pre-commit hook, because its folder changes with every update.
 
-Everything runs on your computer. Nothing is sent anywhere unless you agree to an online package check or connect the project to a NotCooked web app.
+## What it runs, writes and sends
 
-`server/notcooked.mjs` is built from `packages/` in the NotCooked repository. MIT licensed; the packages inside it are listed in `THIRD_PARTY_LICENSES.txt`.
+- **Runs:** one local MCP server and the hooks above, all with `node` from the plugin's own `server` folder. It downloads and installs nothing.
+- **Reads:** the files of the open project and, for an audit, its git history.
+- **Writes:** a `.notcooked` folder in the project. File claims go in the project's `.git` folder. `/notcooked:setup` also adds a config file and a few lines to `.gitignore`, `AGENTS.md` and `CLAUDE.md`.
+- **Sends:** nothing by default. If you ask for the online package check, it sends package names and versions to npm, PyPI and osv.dev. If you connect the project to a NotCooked web app that you host, it sends findings and claims there. It never sends source files.
+
+`server/notcooked.mjs` and `server/guard.mjs` are built, without minifying, from [`packages/`](https://github.com/Afzalkhan001/notcooked/tree/HEAD/packages) by [`scripts/build-plugin.mjs`](https://github.com/Afzalkhan001/notcooked/blob/HEAD/scripts/build-plugin.mjs), and CI fails if they differ. The `.wasm` files are the parsers for TypeScript, JavaScript, Python and SQL, copied from the npm packages `web-tree-sitter`, `tree-sitter-wasms` and `libpg-query`. MIT licensed; the packages inside it are listed in `THIRD_PARTY_LICENSES.txt`.
