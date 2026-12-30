@@ -1,0 +1,16 @@
+project_id = "fitclub"
+
+[db]
+port = 54322
+major_version = 15
+
+[auth]
+site_url = "http://localhost:3000"
+
+# Shown on the home page before people sign in
+[functions.workout-tip]
+verify_jwt = false
+
+# Called by the daily cron job with its own secret
+[functions.class-reminders]
+verify_jwt = false

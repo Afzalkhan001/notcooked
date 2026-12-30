@@ -1,0 +1,29 @@
+name: Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  functions:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: npm --prefix functions ci
+      - run: npm --prefix functions test
+      - name: Branch names start with your initials
+        if: github.event_name == 'pull_request'
+        env:
+          BRANCH: ${{ github.head_ref }}
+        run: |
+          case "$BRANCH" in
+            [a-z][a-z]/*) echo "Nice branch name: $BRANCH" ;;
+            *) echo "Please call it something like ab/new-menu"; exit 1 ;;
+          esac

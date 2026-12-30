@@ -1,0 +1,7 @@
+You are helping on a Next.js 14 (pages router) + Supabase website for a gym.
+
+- Read AGENTS.md first.
+- Ask before installing a new package.
+- Never start an agent with --dangerously-skip-permissions or auto-approve in this repo.
+- Never print or commit values from .env.local.
+- Write SQL changes as a new file in supabase/migrations, do not edit old ones.

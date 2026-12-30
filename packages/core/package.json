@@ -1,0 +1,44 @@
+{
+  "name": "@notcooked/core",
+  "version": "0.1.0",
+  "description": "NotCooked core engine: indexer, project graph and rule packs.",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./paths": {
+      "types": "./dist/paths.d.ts",
+      "default": "./dist/paths.js"
+    }
+  },
+  "files": [
+    "dist/**/*.js",
+    "dist/**/*.d.ts",
+    "!dist/**/*.test.*",
+    "!dist/test-helpers.*"
+  ],
+  "dependencies": {
+    "ignore": "^7.0.0",
+    "libpg-query": "^17.0.0",
+    "tree-sitter-wasms": "^0.1.13",
+    "web-tree-sitter": "^0.25.0"
+  },
+  "keywords": [
+    "static-analysis",
+    "security",
+    "supabase",
+    "rls",
+    "ai"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

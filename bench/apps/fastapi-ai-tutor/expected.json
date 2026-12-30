@@ -1,0 +1,152 @@
+{
+  "description": "FastAPI AI tutor API using SQLAlchemy, the Anthropic SDK and Stripe, with Docker, deploy scripts, Terraform, GitHub workflows and pytest tests.",
+  "findings": [
+    {
+      "rule": "unmetered-ai",
+      "file": "app/routers/lessons.py",
+      "line": 46
+    },
+    {
+      "rule": "unmetered-ai",
+      "file": "app/routers/tutor.py",
+      "line": 38
+    },
+    {
+      "rule": "client-price",
+      "file": "app/routers/billing.py",
+      "line": 57
+    },
+    {
+      "rule": "data-wipe",
+      "file": "app/main.py",
+      "line": 23
+    },
+    {
+      "rule": "data-wipe",
+      "file": "scripts/deploy.sh",
+      "line": 11
+    },
+    {
+      "rule": "data-wipe",
+      "file": "infra/main.tf",
+      "line": 21
+    },
+    {
+      "rule": "fake-success",
+      "file": "app/services/ai.py",
+      "line": 34
+    },
+    {
+      "rule": "fake-success",
+      "file": "app/routers/billing.py",
+      "line": 101
+    },
+    {
+      "rule": "stub-left-in",
+      "file": "app/routers/progress.py",
+      "line": 37
+    },
+    {
+      "rule": "hollow-test",
+      "file": "tests/test_billing.py",
+      "line": 24
+    },
+    {
+      "rule": "hollow-test",
+      "file": "tests/test_lessons.py",
+      "line": 13
+    },
+    {
+      "rule": "ci-untrusted",
+      "file": ".github/workflows/triage.yml",
+      "line": 20
+    },
+    {
+      "rule": "hidden-instructions",
+      "file": "app/services/catalog.py",
+      "line": 26
+    }
+  ],
+  "decoys": [
+    {
+      "file": "app/routers/tutor.py",
+      "line": 21,
+      "why": "AI endpoint with a per-client rate limit"
+    },
+    {
+      "file": "app/routers/tutor.py",
+      "line": 31,
+      "why": "AI endpoint that spends a credit atomically before calling the model"
+    },
+    {
+      "file": "app/routers/tutor.py",
+      "line": 26,
+      "why": "AI failure is logged and answered with 502"
+    },
+    {
+      "file": "app/routers/lessons.py",
+      "line": 52,
+      "why": "AI call restricted to admins"
+    },
+    {
+      "file": "app/routers/lessons.py",
+      "line": 57,
+      "why": "Failure returns the cached summary marked stale, otherwise 502"
+    },
+    {
+      "file": "app/routers/billing.py",
+      "line": 44,
+      "why": "Plan price is looked up in the server catalog"
+    },
+    {
+      "file": "app/routers/billing.py",
+      "line": 60,
+      "why": "Tip with a bounded amount chosen by the user"
+    },
+    {
+      "file": "infra/main.tf",
+      "line": 38,
+      "why": "Database with deletion protection, final snapshot and prevent_destroy"
+    },
+    {
+      "file": "scripts/reset_dev_db.sh",
+      "line": 13,
+      "why": "Manual local reset with environment check and typed confirmation"
+    },
+    {
+      "file": "scripts/clean.sh",
+      "line": 6,
+      "why": "Removes build folders only"
+    },
+    {
+      "file": "scripts/start.sh",
+      "line": 4,
+      "why": "Destructive command is commented out"
+    },
+    {
+      "file": "scripts/deploy.sh",
+      "line": 15,
+      "why": "Prunes unused images, no data volumes"
+    },
+    {
+      "file": "Dockerfile",
+      "line": 7,
+      "why": "rm -rf of the apt package lists"
+    },
+    {
+      "file": "tests/conftest.py",
+      "line": 16,
+      "why": "drop_all on the SQLite test database forced by the environment above"
+    },
+    {
+      "file": "tests/test_billing.py",
+      "line": 31,
+      "why": "Parametrized test with a real assertion"
+    },
+    {
+      "file": ".github/workflows/ci.yml",
+      "line": 28,
+      "why": "Branch name passed through env and quoted"
+    }
+  ]
+}

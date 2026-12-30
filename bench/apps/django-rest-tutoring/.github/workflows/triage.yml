@@ -1,0 +1,20 @@
+name: Triage new issues
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  issues: write
+
+jobs:
+  label:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Add to the triage list
+        run: |
+          gh issue edit ${{ github.event.issue.number }} --add-label needs-triage
+          echo "Waiting for triage: ${{ github.event.issue.title }}" >> "$GITHUB_STEP_SUMMARY"

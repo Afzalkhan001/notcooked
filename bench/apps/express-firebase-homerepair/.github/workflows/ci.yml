@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install
+      - run: npm run build
+      - run: npm test
+
+  conventions:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Branch name
+        env:
+          BRANCH: ${{ github.head_ref }}
+        run: |
+          if [[ ! "$BRANCH" =~ ^(feat|fix|chore)/ ]]; then
+            echo "Start the branch name with feat/, fix/ or chore/"
+            exit 1
+          fi
+
+      - name: Title length
+        run: |
+          title="${{ github.event.pull_request.title }}"
+          if [ "${#title}" -gt 72 ]; then
+            echo "Keep the title under 72 characters"
+            exit 1
+          fi

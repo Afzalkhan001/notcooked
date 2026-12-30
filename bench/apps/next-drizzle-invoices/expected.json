@@ -1,0 +1,16 @@
+{
+  "description": "Next.js App Router + Drizzle + Postgres invoicing app with its own signed-cookie session auth.",
+  "findings": [
+    {"rule": "hardcoded-secret", "file": "lib/session.ts", "line": 9},
+    {"rule": "dead-export", "file": "lib/money.ts", "line": 9},
+    {"rule": "duplicate-function", "file": "lib/mailer.ts", "line": 14},
+    {"rule": "open-redirect", "file": "app/login/actions.ts", "line": 32},
+    {"rule": "phantom-package", "file": "app/invoices/page.tsx", "line": 1},
+    {"rule": "auth-missing", "file": "app/invoices/actions.ts", "line": 62},
+    {"rule": "auth-missing", "file": "app/admin/customers/page.tsx", "line": 8},
+    {"rule": "missing-export", "file": "app/admin/customers/page.tsx", "line": 6},
+    {"rule": "null-ownership", "file": "app/api/invoices/[id]/route.ts", "line": 38},
+    {"rule": "webhook-unverified", "file": "app/api/webhooks/bank-transfer/route.ts", "line": 13},
+    {"rule": "no-rate-limit", "file": "app/api/auth/forgot/route.ts", "line": 11}
+  ]
+}

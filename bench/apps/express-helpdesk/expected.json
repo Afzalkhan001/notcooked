@@ -1,0 +1,17 @@
+{
+  "description": "Express 5 helpdesk API with plain SQL, cookie sessions, attachments and link previews",
+  "findings": [
+    {"rule": "tls-off", "file": "src/db.ts", "line": 4},
+    {"rule": "weak-crypto", "file": "src/lib/passwords.ts", "line": 27},
+    {"rule": "command-injection", "file": "src/lib/storage.ts", "line": 44},
+    {"rule": "ssrf", "file": "src/lib/linkPreview.ts", "line": 16},
+    {"rule": "unsafe-eval", "file": "src/lib/automation.ts", "line": 20},
+    {"rule": "sql-injection", "file": "src/services/tickets.ts", "line": 34},
+    {"rule": "sql-injection", "file": "src/routes/admin.ts", "line": 15},
+    {"rule": "xss", "file": "src/routes/tickets.ts", "line": 84},
+    {"rule": "path-traversal", "file": "src/routes/attachments.ts", "line": 49},
+    {"rule": "insecure-cookie", "file": "src/routes/auth.ts", "line": 47},
+    {"rule": "mass-assignment", "file": "src/routes/auth.ts", "line": 92},
+    {"rule": "error-leak", "file": "src/middleware/errors.ts", "line": 18}
+  ]
+}

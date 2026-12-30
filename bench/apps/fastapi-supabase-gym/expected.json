@@ -1,0 +1,17 @@
+{
+  "description": "FastAPI gym membership API using supabase-py, with Supabase migrations for tables, row-level security and policies.",
+  "findings": [
+    {"rule": "cors-wildcard", "file": "app/main.py", "line": 19},
+    {"rule": "debug-route", "file": "app/main.py", "line": 44},
+    {"rule": "phantom-package", "file": "app/routers/members.py", "line": 4},
+    {"rule": "duplicate-function", "file": "app/routers/members.py", "line": 14},
+    {"rule": "auth-missing", "file": "app/routers/members.py", "line": 85},
+    {"rule": "null-ownership", "file": "app/routers/classes.py", "line": 43},
+    {"rule": "auth-missing", "file": "app/routers/classes.py", "line": 52},
+    {"rule": "missing-export", "file": "app/routers/billing.py", "line": 10},
+    {"rule": "hardcoded-secret", "file": "app/services/notifications.py", "line": 8},
+    {"rule": "rls-off", "file": "supabase/migrations/20250110090000_init.sql", "line": 22},
+    {"rule": "policy-true", "file": "supabase/migrations/20250110093000_security.sql", "line": 49},
+    {"rule": "definer-search-path", "file": "supabase/migrations/20250110093000_security.sql", "line": 54}
+  ]
+}

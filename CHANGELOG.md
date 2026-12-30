@@ -1,0 +1,19 @@
+# Changelog
+
+## 0.1.0 (not released)
+
+First version.
+
+- **Scan:** 51 rules for security and for typical AI mistakes, in TypeScript, JavaScript, Python and Postgres SQL. Output as text, JSON or SARIF, with baselines, suppressions that need a reason, and `--base` for pull requests.
+- **Audit:** `notcooked audit` goes through the whole codebase once: every file, every rule, the git history, known-vulnerable packages, and a list of places to read by hand. Agents get it as `notcooked_audit` and the `/mcp__notcooked__audit` prompt.
+- **Real-world problems:** 15 of the rules and the wipe guard come from [1,240 public reports](docs/research.md) of what goes wrong with AI-written code.
+- **Wipe guard:** Claude Code asks you before a command that deletes a database, servers, or work that was never saved.
+- **System design:** `notcooked design` judges how a project is built with 19 checks, and compares it with what large companies have published. Agents get it as `notcooked_design` and the `design` prompt.
+- **Old encryption:** retired SSL and TLS versions, ciphers, short keys and weak certificates, in code and server configuration.
+- **Claude Code plugin:** the MCP server, the hooks, `/notcooked:audit`, `/notcooked:design` and `/notcooked:setup` in one install, without npm.
+- **Context:** the project brain, `get_context` within a token budget, symbol search and change checks, for agents over MCP.
+- **Parallel agents:** claims shared across worktrees, Claude Code hooks that enforce them, git pre-commit and post-commit hooks, and handoff notes.
+- **Editor:** a language server and a VS Code extension with findings, fixes, Agents at Work and Project Brain.
+- **GitHub Action:** fails a pull request only for problems it adds.
+- **Probe and report:** checks on a live site you own, and a security report for clients.
+- **Web app:** score history, findings, shared claims, and a read-only remote MCP server with OAuth.

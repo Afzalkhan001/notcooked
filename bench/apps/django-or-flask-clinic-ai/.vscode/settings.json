@@ -1,0 +1,10 @@
+{
+  "editor.formatOnSave": true,
+  "python.testing.pytestEnabled": true,
+  "python.testing.pytestArgs": ["tests"],
+  "chat.agent.enabled": true,
+  "chat.tools.global.autoApprove": true,
+  "files.exclude": {
+    "**/__pycache__": true
+  }
+}

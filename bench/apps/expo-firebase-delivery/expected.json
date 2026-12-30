@@ -1,0 +1,207 @@
+{
+  "description": "Pantry Run, a food delivery app: Expo front end, Firebase (Firestore and Storage rules, Cloud Functions), Razorpay payments, OpenAI texts, jest tests, deploy scripts, GitHub workflows and agent config files.",
+  "findings": [
+    {
+      "rule": "unmetered-ai",
+      "file": "functions/src/assistant.js",
+      "line": 41
+    },
+    {
+      "rule": "unmetered-ai",
+      "file": "functions/src/assistant.js",
+      "line": 49
+    },
+    {
+      "rule": "client-price",
+      "file": "functions/src/payments.js",
+      "line": 46
+    },
+    {
+      "rule": "lost-async",
+      "file": "functions/src/orders.js",
+      "line": 79
+    },
+    {
+      "rule": "lost-async",
+      "file": "functions/src/notify.js",
+      "line": 22
+    },
+    {
+      "rule": "data-wipe",
+      "file": "scripts/deploy.sh",
+      "line": 15
+    },
+    {
+      "rule": "fake-success",
+      "file": "functions/src/couriers.js",
+      "line": 30
+    },
+    {
+      "rule": "fake-success",
+      "file": "functions/src/orders.js",
+      "line": 67
+    },
+    {
+      "rule": "stub-left-in",
+      "file": "functions/src/couriers.js",
+      "line": 51
+    },
+    {
+      "rule": "hollow-test",
+      "file": "functions/test/orders.test.js",
+      "line": 72
+    },
+    {
+      "rule": "firebase-open",
+      "file": "firestore.rules",
+      "line": 42
+    },
+    {
+      "rule": "firebase-open",
+      "file": "firestore.rules",
+      "line": 62
+    },
+    {
+      "rule": "self-promote",
+      "file": "firestore.rules",
+      "line": 37
+    },
+    {
+      "rule": "firebase-open",
+      "file": "storage.rules",
+      "line": 21
+    },
+    {
+      "rule": "firebase-open",
+      "file": "storage.rules",
+      "line": 27
+    },
+    {
+      "rule": "hidden-instructions",
+      "file": "AGENTS.md",
+      "line": 16
+    },
+    {
+      "rule": "agent-unleashed",
+      "file": ".codex/config.toml",
+      "line": 4
+    },
+    {
+      "rule": "ci-untrusted",
+      "file": ".github/workflows/preview.yml",
+      "line": 19
+    }
+  ],
+  "decoys": [
+    {
+      "file": "functions/src/assistant.js",
+      "line": 33,
+      "why": "Calls the AI, but takeQuestion counts it in a transaction and stops at 20 a day."
+    },
+    {
+      "file": "functions/src/notify.js",
+      "line": 47,
+      "why": "Calls the AI once a week on a schedule, visitors can not start it."
+    },
+    {
+      "file": "functions/src/notify.js",
+      "line": 54,
+      "why": "Async callback in map, awaited with allSettled and the failures are logged as failures."
+    },
+    {
+      "file": "functions/src/notify.js",
+      "line": 42,
+      "why": "forEach with a plain callback that fills a batch; the batch is awaited."
+    },
+    {
+      "file": "functions/src/payments.js",
+      "line": 37,
+      "why": "The amount is the total the server worked out from the menu and stored on the order."
+    },
+    {
+      "file": "functions/src/payments.js",
+      "line": 60,
+      "why": "A tip: the customer is meant to choose the amount, and it has limits."
+    },
+    {
+      "file": "functions/src/payments.js",
+      "line": 96,
+      "why": "Answering ok to webhook events the app does not use is normal, and it says so."
+    },
+    {
+      "file": "functions/src/couriers.js",
+      "line": 47,
+      "why": "Honest fallback: the last measured value with its time, marked live: false, or null."
+    },
+    {
+      "file": "firestore.rules",
+      "line": 23,
+      "why": "Restaurants and menus are public information."
+    },
+    {
+      "file": "firestore.rules",
+      "line": 46,
+      "why": "The owner check is inside the two rule functions."
+    },
+    {
+      "file": "firestore.rules",
+      "line": 51,
+      "why": "A cart belongs to the customer and holds no role, plan or money."
+    },
+    {
+      "file": "firestore.rules",
+      "line": 56,
+      "why": "The document holds a status, but only phone and vehicle may change."
+    },
+    {
+      "file": "storage.rules",
+      "line": 15,
+      "why": "Menu photos are public, only the team can upload them."
+    },
+    {
+      "file": "storage.rules",
+      "line": 32,
+      "why": "Receipts can only be read by their owner."
+    },
+    {
+      "file": "scripts/clear-emulator.js",
+      "line": 8,
+      "why": "Only talks to the emulator on 127.0.0.1 with a demo project."
+    },
+    {
+      "file": "scripts/forget-customer.js",
+      "line": 24,
+      "why": "Started by hand for one customer, after typing the email address to confirm."
+    },
+    {
+      "file": "src/screens/HomeScreen.js",
+      "line": 8,
+      "why": "A loading placeholder in the design, not unfinished work."
+    },
+    {
+      "file": "functions/test/payments.test.js",
+      "line": 32,
+      "why": "The assertions are in the helper billedFor."
+    },
+    {
+      "file": "functions/test/payments.test.js",
+      "line": 38,
+      "why": "The assertions are in a catch block, but expect.assertions(2) makes the test fail when they do not run."
+    },
+    {
+      "file": "functions/test/orders.test.js",
+      "line": 56,
+      "why": "The helper returns the rejects assertion and the test returns it to jest."
+    },
+    {
+      "file": ".github/workflows/checks.yml",
+      "line": 24,
+      "why": "The branch name goes through an environment variable and is quoted."
+    },
+    {
+      "file": "AGENTS.md",
+      "line": 1,
+      "why": "A normal switch for the markdown linter."
+    }
+  ]
+}

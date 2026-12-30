@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run test
+
+      - name: Try the migrations from scratch
+        run: |
+          npx supabase start
+          npx supabase db reset --local
+          npx supabase stop
+
+      - name: Write the summary
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          echo "### Checked: $PR_TITLE" >> "$GITHUB_STEP_SUMMARY"

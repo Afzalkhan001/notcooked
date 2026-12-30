@@ -1,0 +1,13 @@
+{
+  "description": "FastAPI notes service: hardcoded secrets, routes that delete data or expose admin data with no user dependency, an unverified payment webhook, and hallucinated imports.",
+  "findings": [
+    { "rule": "hardcoded-secret", "file": "app/config.py", "line": 3 },
+    { "rule": "hardcoded-secret", "file": "app/config.py", "line": 4 },
+    { "rule": "phantom-package", "file": "app/services.py", "line": 1 },
+    { "rule": "missing-export", "file": "app/services.py", "line": 3 },
+    { "rule": "missing-module", "file": "app/services.py", "line": 4 },
+    { "rule": "auth-missing", "file": "app/main.py", "line": 18 },
+    { "rule": "auth-missing", "file": "app/main.py", "line": 25 },
+    { "rule": "webhook-unverified", "file": "app/main.py", "line": 30 }
+  ]
+}

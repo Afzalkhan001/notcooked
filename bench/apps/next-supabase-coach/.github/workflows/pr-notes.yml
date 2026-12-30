@@ -1,0 +1,22 @@
+name: PR notes
+
+on:
+  pull_request_target:
+    types: [opened]
+
+permissions:
+  pull-requests: write
+
+jobs:
+  welcome:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Say hello
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          echo "Thanks for the change! We will look at it within two days." > note.md
+          echo "Title we will use in the changelog: ${{ github.event.pull_request.title }}" >> note.md
+          gh pr comment "$PR_NUMBER" --body-file note.md

@@ -1,0 +1,5 @@
+{
+  "$comment": "Set both before publishing. url: where the site will live, such as https://example.com. repository: the GitHub owner and name.",
+  "url": "",
+  "repository": "Afzalkhan001/notcooked"
+}

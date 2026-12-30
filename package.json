@@ -1,0 +1,37 @@
+{
+  "name": "notcooked-monorepo",
+  "private": true,
+  "version": "0.0.0",
+  "description": "NotCooked: keep AI-coded projects fast, in sync and safe.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build:packages": "tsc -b packages/core packages/mcp packages/lsp packages/cli",
+    "build": "npm run build:packages && node scripts/build-plugin.mjs && npm run build -w notcooked-vscode && npm run build -w notcooked-web",
+    "clean": "tsc -b --clean packages/core packages/mcp packages/lsp packages/cli",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:vscode": "npm run test:vscode -w notcooked-vscode",
+    "package:vscode": "npm run build:packages && npm run build -w notcooked-vscode && npm run package -w notcooked-vscode",
+    "bench": "npm run build:packages && node bench/run.mjs",
+    "bench:context": "npm run build:packages && node bench/context.mjs",
+    "bench:commits": "npm run build:packages && node bench/commits.mjs",
+    "notcooked": "node packages/cli/dist/index.js",
+    "web": "npm run dev -w notcooked-web",
+    "build:plugin": "npm run build:packages && node scripts/build-plugin.mjs"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.3",
+    "@types/node": "^24.0.0",
+    "esbuild": "^0.28.2",
+    "typescript": "^5.9.0",
+    "vitest": "^4.0.0"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "description": "Next.js App Router publishing tool with Prisma, rich-text posts, image import by URL and its own JWT sessions",
+  "findings": [
+    {"rule": "jwt-unverified", "file": "src/lib/session.ts", "line": 57},
+    {"rule": "jwt-unverified", "file": "src/lib/session.ts", "line": 82},
+    {"rule": "ssrf", "file": "src/lib/media.ts", "line": 39},
+    {"rule": "command-injection", "file": "src/lib/media.ts", "line": 55},
+    {"rule": "xss", "file": "src/app/posts/[slug]/page.tsx", "line": 34},
+    {"rule": "insecure-cookie", "file": "src/app/api/auth/login/route.ts", "line": 30},
+    {"rule": "weak-crypto", "file": "src/app/api/invites/route.ts", "line": 14},
+    {"rule": "sql-injection", "file": "src/app/api/members/route.ts", "line": 20},
+    {"rule": "sql-injection", "file": "src/app/api/posts/route.ts", "line": 33},
+    {"rule": "mass-assignment", "file": "src/app/api/posts/[id]/route.ts", "line": 24},
+    {"rule": "path-traversal", "file": "src/app/api/media/route.ts", "line": 19},
+    {"rule": "error-leak", "file": "src/app/api/media/import/route.ts", "line": 28}
+  ]
+}

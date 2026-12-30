@@ -1,0 +1,6 @@
+.env
+.git
+.github
+.claude
+__pycache__
+.pytest_cache

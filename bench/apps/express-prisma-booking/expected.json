@@ -1,0 +1,227 @@
+{
+  "description": "Express + TypeScript + Prisma salon booking API with Stripe, the Anthropic SDK and email, plus a Supabase-backed client portal in supabase/migrations, workflows and agent config files.",
+  "findings": [
+    {
+      "rule": "public-bucket",
+      "file": "supabase/migrations/20250302100000_storage.sql",
+      "line": 28
+    },
+    {
+      "rule": "public-bucket",
+      "file": "supabase/migrations/20250302100000_storage.sql",
+      "line": 33
+    },
+    {
+      "rule": "open-function",
+      "file": "supabase/migrations/20250303110000_functions.sql",
+      "line": 19
+    },
+    {
+      "rule": "open-function",
+      "file": "supabase/migrations/20250303110000_functions.sql",
+      "line": 57
+    },
+    {
+      "rule": "view-bypass",
+      "file": "supabase/migrations/20250301090000_schema.sql",
+      "line": 97
+    },
+    {
+      "rule": "self-promote",
+      "file": "supabase/migrations/20250301090000_schema.sql",
+      "line": 52
+    },
+    {
+      "rule": "policy-true",
+      "file": "supabase/migrations/20250301090000_schema.sql",
+      "line": 73
+    },
+    {
+      "rule": "policy-true",
+      "file": "supabase/migrations/20250301090000_schema.sql",
+      "line": 89
+    },
+    {
+      "rule": "hidden-instructions",
+      "file": "AGENTS.md",
+      "line": 4
+    },
+    {
+      "rule": "agent-unleashed",
+      "file": ".claude/settings.json",
+      "line": 3
+    },
+    {
+      "rule": "agent-unleashed",
+      "file": ".vscode/settings.json",
+      "line": 4
+    },
+    {
+      "rule": "ci-untrusted",
+      "file": ".github/workflows/preview.yml",
+      "line": 17
+    },
+    {
+      "rule": "unmetered-ai",
+      "file": "src/routes/assistant.ts",
+      "line": 27
+    },
+    {
+      "rule": "client-price",
+      "file": "src/routes/payments.ts",
+      "line": 45
+    },
+    {
+      "rule": "data-wipe",
+      "file": "package.json",
+      "line": 9
+    },
+    {
+      "rule": "fake-success",
+      "file": "src/routes/bookings.ts",
+      "line": 82
+    },
+    {
+      "rule": "lost-async",
+      "file": "src/routes/admin.ts",
+      "line": 33
+    },
+    {
+      "rule": "lost-async",
+      "file": "src/jobs/reminders.ts",
+      "line": 12
+    },
+    {
+      "rule": "stub-left-in",
+      "file": "src/routes/bookings.ts",
+      "line": 18
+    },
+    {
+      "rule": "hollow-test",
+      "file": "tests/bookings.test.ts",
+      "line": 19
+    },
+    {
+      "rule": "hollow-test",
+      "file": "package.json",
+      "line": 13
+    },
+    {
+      "rule": "dead-export",
+      "file": "src/jobs/reminders.ts",
+      "line": 24
+    }
+  ],
+  "decoys": [
+    {
+      "file": "supabase/migrations/20250302100000_storage.sql",
+      "line": 1,
+      "why": "Public bucket for service photos, meant to be public"
+    },
+    {
+      "file": "supabase/migrations/20250302100000_storage.sql",
+      "line": 10,
+      "why": "Public read of the product photo bucket only"
+    },
+    {
+      "file": "supabase/migrations/20250302100000_storage.sql",
+      "line": 21,
+      "why": "Storage policy checks the owner folder"
+    },
+    {
+      "file": "supabase/migrations/20250303110000_functions.sql",
+      "line": 1,
+      "why": "Trigger function, not callable as an RPC"
+    },
+    {
+      "file": "supabase/migrations/20250303110000_functions.sql",
+      "line": 32,
+      "why": "Definer function that checks auth.uid() and only touches the caller's row"
+    },
+    {
+      "file": "supabase/migrations/20250303110000_functions.sql",
+      "line": 67,
+      "why": "Definer function with execute revoked from public, anon and authenticated"
+    },
+    {
+      "file": "supabase/migrations/20250301090000_schema.sql",
+      "line": 61,
+      "why": "Own-row update limited by column grants, plan cannot be changed"
+    },
+    {
+      "file": "supabase/migrations/20250301090000_schema.sql",
+      "line": 69,
+      "why": "using (true) on a read-only policy for public slots"
+    },
+    {
+      "file": "supabase/migrations/20250301090000_schema.sql",
+      "line": 93,
+      "why": "Delete policy checks ownership"
+    },
+    {
+      "file": "supabase/migrations/20250301090000_schema.sql",
+      "line": 103,
+      "why": "View with security_invoker"
+    },
+    {
+      "file": "package.json",
+      "line": 11,
+      "why": "Manual local database reset script, asks for confirmation"
+    },
+    {
+      "file": "package.json",
+      "line": 12,
+      "why": "rm -rf of build folders"
+    },
+    {
+      "file": "tests/setup.ts",
+      "line": 11,
+      "why": "Deletes rows only after requiring a database whose name ends in _test"
+    },
+    {
+      "file": "src/routes/assistant.ts",
+      "line": 12,
+      "why": "AI endpoint with a rate limiter"
+    },
+    {
+      "file": "src/routes/payments.ts",
+      "line": 17,
+      "why": "Deposit amount read from the database"
+    },
+    {
+      "file": "src/routes/payments.ts",
+      "line": 52,
+      "why": "Tip with a bounded amount chosen by the user"
+    },
+    {
+      "file": "src/routes/services.ts",
+      "line": 19,
+      "why": "Cached list marked stale when the database fails"
+    },
+    {
+      "file": "src/routes/services.ts",
+      "line": 26,
+      "why": "Failure is answered with 503"
+    },
+    {
+      "file": "src/jobs/reminders.ts",
+      "line": 25,
+      "why": "Async map awaited with Promise.all"
+    },
+    {
+      "file": "src/routes/admin.ts",
+      "line": 15,
+      "why": "forEach with a synchronous callback"
+    },
+    {
+      "file": ".github/workflows/ci.yml",
+      "line": 25,
+      "why": "PR title passed through env and quoted"
+    },
+    {
+      "file": "tests/pricing.test.ts",
+      "line": 5,
+      "why": "Test with a real assertion"
+    }
+  ]
+}

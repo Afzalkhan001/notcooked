@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}{{ report.name }}{% endblock %}
+{% block content %}
+<h1>{{ report.name }}</h1>
+<p>Total for {{ region }}: {{ "%.2f"|format(total) }}</p>
+<section>{{ notes_html|safe }}</section>
+<table>
+  <thead><tr><th>Date</th><th>Product</th><th>Quantity</th><th>Amount</th></tr></thead>
+  <tbody>
+    {% for row in rows %}
+    <tr>
+      <td>{{ row.sold_on }}</td>
+      <td>{{ row.product }}</td>
+      <td>{{ row.quantity }}</td>
+      <td>{{ row.amount }}</td>
+    </tr>
+    {% else %}
+    <tr><td colspan="4">No sales recorded for this region.</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+<form action="{{ url_for('reports.publish', report_id=report.id) }}" method="post">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <button type="submit">Send to warehouse</button>
+</form>
+{% endblock %}

@@ -1,0 +1,18 @@
+node_modules/
+dist/
+*.tsbuildinfo
+coverage/
+.next/
+next-env.d.ts
+apps/web/.data/
+
+# NotCooked's own working files (the index is rebuilt from source)
+**/.notcooked/index.db
+**/.notcooked/index.db-*
+
+.env
+.env.*
+!.env.example
+
+# Bench fixtures deliberately contain .env files with fake secrets
+!bench/apps/**/.env*

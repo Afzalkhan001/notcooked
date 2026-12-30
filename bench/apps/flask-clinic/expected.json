@@ -1,0 +1,68 @@
+{
+  "description": "Clinic appointment app built with Flask blueprints and SQLAlchemy, with its own password sign-in, a patient portal API, webhooks and staff tools.",
+  "findings": [
+    {
+      "rule": "env-not-ignored",
+      "file": ".env",
+      "line": 1
+    },
+    {
+      "rule": "cors-wildcard",
+      "file": "clinic/__init__.py",
+      "line": 18
+    },
+    {
+      "rule": "hardcoded-secret",
+      "file": "clinic/config.py",
+      "line": 6
+    },
+    {
+      "rule": "no-rate-limit",
+      "file": "clinic/auth.py",
+      "line": 77
+    },
+    {
+      "rule": "open-redirect",
+      "file": "clinic/main.py",
+      "line": 25
+    },
+    {
+      "rule": "debug-route",
+      "file": "clinic/main.py",
+      "line": 35
+    },
+    {
+      "rule": "null-ownership",
+      "file": "clinic/appointments.py",
+      "line": 90
+    },
+    {
+      "rule": "auth-missing",
+      "file": "clinic/patients.py",
+      "line": 55
+    },
+    {
+      "rule": "duplicate-function",
+      "file": "clinic/patient_import.py",
+      "line": 10
+    },
+    {
+      "rule": "webhook-unverified",
+      "file": "clinic/webhooks.py",
+      "line": 42
+    },
+    {
+      "rule": "phantom-package",
+      "file": "clinic/commands.py",
+      "line": 4
+    },
+    {
+      "rule": "hardcoded-secret",
+      "file": ".env",
+      "line": 1
+    }
+  ],
+  "corrections": [
+    "Added hardcoded-secret at .env:1 after the first run: the file is not git-ignored and holds a database URL with a password."
+  ]
+}

@@ -1,0 +1,51 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: S3 buckets for the home repair marketplace
+
+Resources:
+  # The built web app. Visitors load it straight from here.
+  WebBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: homerepair-web-example
+      WebsiteConfiguration:
+        IndexDocument: index.html
+        ErrorDocument: index.html
+      PublicAccessBlockConfiguration:
+        BlockPublicPolicy: false
+        RestrictPublicBuckets: false
+
+  WebBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref WebBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - { Effect: Allow, Principal: "*", Action: "s3:GetObject", Resource: !Sub "${WebBucket.Arn}/*" }
+
+  # Signed contracts, invoices and insurance papers that belong to a job.
+  DocumentsBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    Properties:
+      BucketName: homerepair-documents-example
+      VersioningConfiguration:
+        Status: Enabled
+      PublicAccessBlockConfiguration:
+        BlockPublicPolicy: false
+        RestrictPublicBuckets: false
+
+  DocumentsBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref DocumentsBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - { Effect: Allow, Principal: "*", Action: "s3:GetObject", Resource: !Sub "${DocumentsBucket.Arn}/*" }
+
+Outputs:
+  WebBucketName:
+    Value: !Ref WebBucket
+  DocumentsBucketName:
+    Value: !Ref DocumentsBucket

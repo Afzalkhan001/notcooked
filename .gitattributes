@@ -1,0 +1,4 @@
+# Built files: identical on every system, and left out of diffs.
+plugins/notcooked/server/notcooked.mjs text eol=lf linguist-generated -diff
+plugins/notcooked/THIRD_PARTY_LICENSES.txt text eol=lf linguist-generated -diff
+*.wasm binary

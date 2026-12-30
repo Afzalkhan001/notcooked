@@ -1,0 +1,16 @@
+{
+  "description": "Salon appointment booking site built with Next.js App Router and Supabase, with owner dashboard, admin pages, Stripe payments and SMS.",
+  "findings": [
+    { "rule": "auth-missing", "file": "app/admin/customers/page.tsx", "line": 6 },
+    { "rule": "auth-missing", "file": "app/dashboard/actions.ts", "line": 37 },
+    { "rule": "no-rate-limit", "file": "app/api/lookup/verify/route.ts", "line": 12 },
+    { "rule": "webhook-unverified", "file": "app/api/webhooks/sms/route.ts", "line": 10 },
+    { "rule": "open-redirect", "file": "app/auth/signout/route.ts", "line": 9 },
+    { "rule": "duplicate-function", "file": "components/availability-grid.tsx", "line": 5 },
+    { "rule": "dead-export", "file": "lib/format.ts", "line": 11 },
+    { "rule": "policy-true", "file": "supabase/migrations/20250128140000_staff_and_reviews.sql", "line": 28 },
+    { "rule": "null-ownership", "file": "supabase/migrations/20250214101500_booking_functions.sql", "line": 15 },
+    { "rule": "rls-off", "file": "supabase/migrations/20250319160000_closures_and_lookup.sql", "line": 1 },
+    { "rule": "definer-search-path", "file": "supabase/migrations/20250319160000_closures_and_lookup.sql", "line": 20 }
+  ]
+}

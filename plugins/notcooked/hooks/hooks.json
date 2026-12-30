@@ -1,0 +1,35 @@
+{
+  "description": "In projects set up for NotCooked: claims files on edit, denies edits to files another agent holds, reports serious problems an edit introduced, and asks you before a command that wipes data.",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|MultiEdit|Write|NotebookEdit",
+        "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/server/start.mjs", "hook", "pre-tool-use"], "timeout": 15 }]
+      },
+      {
+        "matcher": "mcp__.*__notcooked_.*",
+        "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/server/start.mjs", "hook", "pre-tool-use"], "timeout": 15 }]
+      },
+      {
+        "matcher": "Bash|PowerShell|mcp__.*(?:sql|query|migrat|delete_|reset_|drop_|destroy_).*",
+        "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/server/start.mjs", "hook", "guard"], "timeout": 15 }]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|MultiEdit|Write",
+        "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/server/start.mjs", "hook", "post-tool-use"], "timeout": 60 }]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/server/start.mjs", "hook", "session-start"], "timeout": 15 }]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/server/start.mjs", "hook", "session-end"], "timeout": 10 }]
+      }
+    ]
+  }
+}

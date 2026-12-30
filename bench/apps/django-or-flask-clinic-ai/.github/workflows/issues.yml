@@ -1,0 +1,30 @@
+name: Sort new issues
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  issues: write
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+  NUMBER: ${{ github.event.issue.number }}
+
+jobs:
+  label:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Billing questions
+        if: contains(github.event.issue.title, 'bill')
+        run: gh issue edit "$NUMBER" --add-label billing
+
+      - name: Anything urgent
+        run: |
+          cat > issue.txt <<'TEXT'
+          ${{ github.event.issue.body }}
+          TEXT
+          if grep -qi "urgent" issue.txt; then
+            gh issue edit "$NUMBER" --add-label urgent
+          fi

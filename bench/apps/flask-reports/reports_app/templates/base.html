@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en" data-theme="{{ 'dark' if request.cookies.get('theme') == 'dark' else 'light' }}">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% block title %}Reports{% endblock %}</title>
+  </head>
+  <body>
+    <header>
+      <a href="{{ url_for('reports.index') }}">Reports</a>
+      {% if g.user %}
+      <form action="{{ url_for('auth.logout') }}" method="post">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit">Sign out {{ g.user.name }}</button>
+      </form>
+      {% endif %}
+    </header>
+    {% for message in get_flashed_messages() %}
+    <p role="status">{{ message }}</p>
+    {% endfor %}
+    <main>{% block content %}{% endblock %}</main>
+  </body>
+</html>

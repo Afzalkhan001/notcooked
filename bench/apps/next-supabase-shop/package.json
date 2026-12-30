@@ -1,0 +1,17 @@
+{
+  "name": "shop",
+  "private": true,
+  "dependencies": {
+    "next": "15.1.0",
+    "react": "19.0.0",
+    "react-dom": "19.0.0",
+    "@supabase/supabase-js": "2.47.0",
+    "@supabase/ssr": "0.5.2",
+    "server-only": "0.0.1",
+    "stripe": "17.0.0"
+  },
+  "devDependencies": {
+    "typescript": "5.7.0",
+    "@types/react": "19.0.0"
+  }
+}

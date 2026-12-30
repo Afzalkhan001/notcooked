@@ -1,0 +1,5 @@
+{
+  "name": "transfer-service",
+  "private": true,
+  "dependencies": { "express": "4.21.0", "stripe": "17.0.0" }
+}

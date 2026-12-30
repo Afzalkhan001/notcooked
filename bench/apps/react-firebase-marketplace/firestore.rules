@@ -1,0 +1,57 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+    function isUser(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    // users/{uid}: name, phone, delivery address, role, sellerTier
+    match /users/{uid} {
+      allow read: if signedIn();
+      allow create: if isUser(uid)
+        && request.resource.data.role == 'buyer'
+        && request.resource.data.sellerTier == 'basic';
+      allow update: if isUser(uid);
+    }
+
+    match /sellerProfiles/{uid} {
+      allow read: if true;
+      allow update: if isUser(uid)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['shopName', 'about', 'city']);
+    }
+
+    match /listings/{listingId} {
+      allow read: if true;
+      allow create: if signedIn() && request.resource.data.sellerId == request.auth.uid;
+      allow update: if signedIn()
+        && resource.data.sellerId == request.auth.uid
+        && request.resource.data.sellerId == resource.data.sellerId;
+      allow delete: if signedIn() && resource.data.sellerId == request.auth.uid;
+    }
+
+    match /orders/{orderId} {
+      allow read: if signedIn()
+        && (resource.data.buyerId == request.auth.uid || resource.data.sellerId == request.auth.uid);
+      allow create: if false;
+      allow update: if signedIn();
+    }
+
+    match /carts/{uid}/items/{itemId} {
+      allow read, write: if isUser(uid);
+    }
+
+    // match /payouts/{id} { allow read, write: if true; }
+    match /payouts/{payoutId} {
+      allow read: if signedIn() && resource.data.sellerId == request.auth.uid;
+      allow write: if false;
+    }
+
+    match /config/{docId} {
+      allow read: if true;
+      allow write: if false;
+    }
+  }
+}

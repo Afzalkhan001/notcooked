@@ -1,0 +1,21 @@
+{
+  "description": "Next.js + Supabase shop with the mistakes from a real AI-built client app: open payment route, unverified webhook, admin page and server action with no auth, service-role key in the browser, permissive RLS, and hallucinated imports.",
+  "findings": [
+    { "rule": "env-not-ignored", "file": ".env.local", "line": 1 },
+    { "rule": "public-secret", "file": ".env.local", "line": 3 },
+    { "rule": "hardcoded-secret", "file": ".env.local", "line": 3 },
+    { "rule": "service-role-client", "file": "components/AdminPanel.tsx", "line": 4 },
+    { "rule": "phantom-package", "file": "components/Cart.tsx", "line": 2 },
+    { "rule": "missing-export", "file": "components/Cart.tsx", "line": 3 },
+    { "rule": "missing-module", "file": "components/Cart.tsx", "line": 4 },
+    { "rule": "auth-missing", "file": "app/api/orders/[id]/pay/route.ts", "line": 3 },
+    { "rule": "webhook-unverified", "file": "app/api/webhooks/stripe/route.ts", "line": 3 },
+    { "rule": "auth-missing", "file": "app/admin/page.tsx", "line": 4 },
+    { "rule": "auth-missing", "file": "app/account/actions.ts", "line": 5 },
+    { "rule": "policy-true", "file": "supabase/migrations/20250101000000_init.sql", "line": 15 },
+    { "rule": "rls-off", "file": "supabase/migrations/20250101000000_init.sql", "line": 25 },
+    { "rule": "definer-search-path", "file": "supabase/migrations/20250101000000_init.sql", "line": 30 },
+    { "rule": "open-function", "file": "supabase/migrations/20250101000000_init.sql", "line": 30 },
+    { "rule": "dead-export", "file": "lib/supabase/client.ts", "line": 4 }
+  ]
+}

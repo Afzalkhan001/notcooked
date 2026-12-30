@@ -1,0 +1,36 @@
+{
+  "name": "notcooked",
+  "version": "0.1.0",
+  "description": "Finds the security and quality mistakes AI-written code keeps making, and gives coding agents the context they need.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "notcooked": "./dist/index.js"
+  },
+  "files": [
+    "dist/**/*.js",
+    "dist/**/*.d.ts",
+    "!dist/**/*.test.*",
+    "!dist/test-helpers.*"
+  ],
+  "dependencies": {
+    "@notcooked/core": "0.1.0",
+    "@notcooked/mcp": "0.1.0",
+    "commander": "^14.0.0"
+  },
+  "keywords": [
+    "cli",
+    "security",
+    "static-analysis",
+    "ai-agents",
+    "claude-code",
+    "supabase",
+    "mcp"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

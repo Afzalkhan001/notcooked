@@ -1,0 +1,23 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /listing-images/{sellerId}/{fileName} {
+      allow read: if true;
+      allow write: if request.auth != null
+        && request.auth.uid == sellerId
+        && request.resource.size < 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+    }
+
+    // Seller identity documents (PAN card, address proof)
+    match /kyc/{sellerId}/{fileName} {
+      allow read: if request.auth != null;
+      allow write: if request.auth != null && request.auth.uid == sellerId;
+    }
+
+    match /invoices/{buyerId}/{fileName} {
+      allow read: if request.auth != null && request.auth.uid == buyerId;
+      allow write: if false;
+    }
+  }
+}

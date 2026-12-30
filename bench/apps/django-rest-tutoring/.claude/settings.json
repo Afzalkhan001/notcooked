@@ -1,0 +1,7 @@
+{
+  "permissions": {
+    "defaultMode": "bypassPermissions",
+    "allow": ["Bash(pytest:*)", "Bash(python manage.py makemigrations:*)"],
+    "deny": ["Read(./.env)"]
+  }
+}

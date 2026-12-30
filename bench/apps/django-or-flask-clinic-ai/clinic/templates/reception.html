@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="csrf-token" content="{{ csrf_token() }}" />
+    <title>Reception</title>
+  </head>
+  <body>
+    <h1>Today</h1>
+    <input id="search" type="search" placeholder="Search by name" />
+    <table>
+      {% for visit in appointments %}
+      <tr data-visit="{{ visit.id }}">
+        <td><input type="checkbox" /></td>
+        <td>{{ visit.starts_at.strftime("%H:%M") }}</td>
+        <td class="name">{{ visit.patient.name }}</td>
+        <td>{{ visit.service.name }}</td>
+        <td class="state">{{ visit.status }}</td>
+      </tr>
+      {% else %}
+      <tr>
+        <td>No appointments today.</td>
+      </tr>
+      {% endfor %}
+    </table>
+    <button id="remind">Send a reminder</button>
+    <button id="cover">Check insurance</button>
+    <p id="message" role="status"></p>
+    <script src="{{ url_for('static', filename='js/reception.js') }}"></script>
+  </body>
+</html>

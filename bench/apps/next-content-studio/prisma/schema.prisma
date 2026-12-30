@@ -1,0 +1,70 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  WRITER
+  EDITOR
+  ADMIN
+}
+
+enum PostStatus {
+  DRAFT
+  PUBLISHED
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  name         String
+  role         Role     @default(WRITER)
+  theme        String   @default("light")
+  passwordHash String
+  createdAt    DateTime @default(now())
+  posts        Post[]
+  media        Media[]
+  invites      Invite[]
+}
+
+model Post {
+  id          String     @id @default(cuid())
+  slug        String     @unique
+  title       String
+  summary     String     @default("")
+  body        String
+  status      PostStatus @default(DRAFT)
+  featured    Boolean    @default(false)
+  authorId    String
+  author      User       @relation(fields: [authorId], references: [id])
+  publishedAt DateTime?
+  updatedAt   DateTime   @updatedAt
+}
+
+model Media {
+  id        String   @id @default(cuid())
+  fileName  String   @unique
+  ownerId   String
+  owner     User     @relation(fields: [ownerId], references: [id])
+  createdAt DateTime @default(now())
+}
+
+model Invite {
+  id          String    @id @default(cuid())
+  code        String    @unique
+  email       String
+  role        Role
+  createdById String
+  createdBy   User      @relation(fields: [createdById], references: [id])
+  expiresAt   DateTime
+  usedAt      DateTime?
+}
+
+model RevokedToken {
+  tokenId   String   @id
+  expiresAt DateTime
+}

@@ -1,0 +1,86 @@
+name: NotCooked scan
+description: Find the security and quality mistakes AI-written code keeps making. Fails a pull request only for problems it adds.
+branding:
+  icon: shield
+  color: blue
+
+inputs:
+  path:
+    description: Project folder, relative to the repository.
+    default: .
+  fail-on:
+    description: Fail at or above this severity (critical, high, medium, low or none). In pull requests only new findings count.
+    default: high
+  upload-sarif:
+    description: Send findings to GitHub code scanning. Needs `security-events: write`, and GitHub Code Security on private repositories.
+    default: 'true'
+  notcooked-url:
+    description: Address of your NotCooked web app, to upload findings to its dashboard. Source files are never uploaded.
+    default: ''
+  notcooked-token:
+    description: Project token from the NotCooked web app. Use a repository secret.
+    default: ''
+
+outputs:
+  score:
+    description: The project's score, 0 to 100.
+    value: ${{ steps.scan.outputs.score }}
+  findings:
+    description: Number of findings (in a pull request, only new ones).
+    value: ${{ steps.scan.outputs.findings }}
+  sarif:
+    description: Path of the SARIF file.
+    value: ${{ steps.scan.outputs.sarif }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: '24'
+
+    - name: Build NotCooked
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      # No install scripts, and only the packages the CLI needs.
+      run: |
+        npm ci --ignore-scripts --no-audit --no-fund --include-workspace-root -w @notcooked/core -w @notcooked/mcp -w notcooked
+        npx tsc -b packages/core packages/mcp packages/cli
+
+    - name: Scan
+      id: scan
+      shell: bash
+      # Inputs reach the script as environment variables, never as text pasted into it.
+      env:
+        NOTCOOKED: ${{ github.action_path }}/packages/cli/dist/index.js
+        PROJECT: ${{ inputs.path }}
+        FAIL_ON: ${{ inputs.fail-on }}
+        BASE: ${{ github.event.pull_request.base.sha }}
+        OUT: ${{ runner.temp }}
+      run: node "$GITHUB_ACTION_PATH/scripts/action.mjs"
+
+    - name: Upload to code scanning
+      if: ${{ always() && inputs.upload-sarif == 'true' && steps.scan.outputs.sarif != '' }}
+      # Pull requests from forks have no permission to upload; that must not fail the check.
+      continue-on-error: true
+      uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+      with:
+        sarif_file: ${{ steps.scan.outputs.sarif }}
+        category: notcooked
+
+    - name: Upload to the NotCooked dashboard
+      if: ${{ always() && inputs.notcooked-url != '' && inputs.notcooked-token != '' && github.event_name != 'pull_request' && steps.scan.outputs.sarif != '' }}
+      shell: bash
+      env:
+        NOTCOOKED: ${{ github.action_path }}/packages/cli/dist/index.js
+        PROJECT: ${{ inputs.path }}
+        NOTCOOKED_URL: ${{ inputs.notcooked-url }}
+        NOTCOOKED_TOKEN: ${{ inputs.notcooked-token }}
+      run: node "$NOTCOOKED" push "$PROJECT"
+
+    - name: Result
+      if: ${{ always() && steps.scan.outputs.exit != '' }}
+      shell: bash
+      env:
+        CODE: ${{ steps.scan.outputs.exit }}
+      run: exit "$CODE"

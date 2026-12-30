@@ -1,0 +1,65 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isMe(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    function isStaff() {
+      return signedIn() && request.auth.token.staff == true;
+    }
+
+    function orderedBy(orderId) {
+      return get(/databases/$(database)/documents/orders/$(orderId)).data.customerId;
+    }
+
+    // Menus are on the website too.
+    match /restaurants/{restaurantId} {
+      allow read: if true;
+      allow write: if isStaff();
+
+      match /menu/{dishId} {
+        allow read: if true;
+        allow write: if isStaff();
+      }
+    }
+
+    // Name, phone, push token, role, pass and wallet of a customer.
+    match /users/{uid} {
+      allow read: if isMe(uid);
+      allow create: if isMe(uid)
+        && request.resource.data.keys().hasOnly(['name', 'phone', 'pushToken']);
+      allow update: if isMe(uid);
+    }
+
+    // Orders are made by the functions, the app shows address, dishes and status.
+    match /orders/{orderId} {
+      allow read: if signedIn();
+      allow write: if false;
+
+      match /updates/{updateId} {
+        allow read: if isMe(orderedBy(orderId));
+      }
+    }
+
+    match /carts/{uid} {
+      allow read, write: if isMe(uid);
+    }
+
+    match /couriers/{uid} {
+      allow read: if isMe(uid) || isStaff();
+      allow update: if isMe(uid)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['phone', 'vehicle']);
+    }
+
+    match /supportChats/{chatId} {
+      allow create: if signedIn() && request.resource.data.customerId == request.auth.uid;
+      allow get, list, update: if request.auth.uid != null;
+    }
+  }
+}

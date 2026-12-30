@@ -1,0 +1,125 @@
+{
+  "name": "notcooked-vscode",
+  "displayName": "NotCooked",
+  "description": "Security findings, agent-ready fixes, task context and coordination between AI coding agents, for AI-coded projects.",
+  "version": "0.1.0",
+  "publisher": "notcooked",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.100.0"
+  },
+  "categories": [
+    "Linters",
+    "AI",
+    "Other"
+  ],
+  "keywords": [
+    "security",
+    "supabase",
+    "ai agents",
+    "claude code",
+    "mcp"
+  ],
+  "main": "./dist/extension.js",
+  "activationEvents": [
+    "workspaceContains:notcooked.config.json",
+    "workspaceContains:.notcooked/brain.md"
+  ],
+  "contributes": {
+    "commands": [
+      { "command": "notcooked.setup", "title": "Set Up NotCooked in This Folder", "category": "NotCooked" },
+      { "command": "notcooked.scan", "title": "Scan Workspace", "category": "NotCooked", "icon": "$(refresh)" },
+      { "command": "notcooked.copyContext", "title": "Copy Context for a Task…", "category": "NotCooked" },
+      { "command": "notcooked.openBrain", "title": "Open Project Brain", "category": "NotCooked" },
+      { "command": "notcooked.recordDecision", "title": "Record a Decision…", "category": "NotCooked", "icon": "$(add)" },
+      { "command": "notcooked.claim", "title": "Claim for Me…", "category": "NotCooked" },
+      { "command": "notcooked.releaseMine", "title": "Release My Claims", "category": "NotCooked", "icon": "$(unlock)" },
+      { "command": "notcooked.refreshClaims", "title": "Refresh Claims", "category": "NotCooked", "icon": "$(refresh)" },
+      { "command": "notcooked.releaseClaim", "title": "Release", "category": "NotCooked", "icon": "$(unlock)" },
+      { "command": "notcooked.clearClaim", "title": "Clear This Claim…", "category": "NotCooked", "icon": "$(close)" },
+      { "command": "notcooked.showOutput", "title": "Show Output", "category": "NotCooked" },
+      { "command": "notcooked.restart", "title": "Restart Language Server", "category": "NotCooked" },
+      { "command": "notcooked.copyFixPrompt", "title": "Copy Fix Instructions", "category": "NotCooked" },
+      { "command": "notcooked.suppress", "title": "Suppress Finding", "category": "NotCooked" },
+      { "command": "notcooked.saveFile", "title": "Save File", "category": "NotCooked" }
+    ],
+    "menus": {
+      "commandPalette": [
+        { "command": "notcooked.copyFixPrompt", "when": "false" },
+        { "command": "notcooked.suppress", "when": "false" },
+        { "command": "notcooked.saveFile", "when": "false" },
+        { "command": "notcooked.releaseClaim", "when": "false" },
+        { "command": "notcooked.clearClaim", "when": "false" }
+      ],
+      "view/title": [
+        { "command": "notcooked.refreshClaims", "when": "view == notcooked.claims", "group": "navigation@1" },
+        { "command": "notcooked.releaseMine", "when": "view == notcooked.claims", "group": "navigation@2" },
+        { "command": "notcooked.recordDecision", "when": "view == notcooked.brain", "group": "navigation@1" }
+      ],
+      "view/item/context": [
+        { "command": "notcooked.releaseClaim", "when": "view == notcooked.claims && viewItem == notcooked.claim.mine", "group": "inline" },
+        { "command": "notcooked.clearClaim", "when": "view == notcooked.claims && viewItem == notcooked.claim.other", "group": "inline" }
+      ],
+      "explorer/context": [
+        { "command": "notcooked.claim", "group": "7_notcooked@1" }
+      ]
+    },
+    "views": {
+      "explorer": [
+        { "id": "notcooked.claims", "name": "Agents at Work", "icon": "$(organization)" },
+        { "id": "notcooked.brain", "name": "Project Brain", "icon": "$(book)", "visibility": "collapsed" }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "notcooked.brain",
+        "contents": "The project brain holds the conventions and decisions your AI agents are told to follow. This folder has none yet.\n[Set Up NotCooked in This Folder](command:notcooked.setup)"
+      },
+      {
+        "view": "notcooked.claims",
+        "contents": "Nobody is working on this repository through NotCooked right now.\n\nWhen Claude Code or another agent edits a file, it appears here, and the file gets a badge in the Explorer. Right-click a file or folder and choose **Claim for Me…** to keep agents out of it.\n[Set Up NotCooked in This Folder](command:notcooked.setup)"
+      }
+    ],
+    "configuration": {
+      "title": "NotCooked",
+      "properties": {
+        "notcooked.nodePath": {
+          "type": "string",
+          "default": "node",
+          "markdownDescription": "Node.js used to run NotCooked's language server. NotCooked needs **Node 24 or newer** (for its built-in SQLite)."
+        },
+        "notcooked.claimOnEdit": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Claim files while you edit them, so AI agents using NotCooked's hooks are told to leave them alone. Released when you close the file."
+        },
+        "notcooked.trace.server": {
+          "type": "string",
+          "enum": ["off", "messages", "verbose"],
+          "default": "off",
+          "description": "Log messages between VS Code and NotCooked's language server to the NotCooked output."
+        }
+      }
+    },
+    "colors": [
+      {
+        "id": "notcooked.claimedByOther",
+        "description": "Explorer badge colour for files another agent or person is changing.",
+        "defaults": { "dark": "#E8A33D", "light": "#9A5B00", "highContrast": "#FFB000", "highContrastLight": "#7A4800" }
+      }
+    ]
+  },
+  "scripts": {
+    "build": "tsc -p . && node esbuild.mjs",
+    "package": "vsce package --no-dependencies --allow-missing-repository -o dist/notcooked.vsix",
+    "test:vscode": "node test/run.mjs"
+  },
+  "devDependencies": {
+    "@notcooked/lsp": "0.1.0",
+    "@types/vscode": "~1.100.0",
+    "@vscode/test-electron": "^2.5.2",
+    "@vscode/vsce": "^4.1.1",
+    "esbuild": "^0.28.2",
+    "vscode-languageclient": "^12.0.0"
+  }
+}

@@ -1,0 +1,68 @@
+{
+  "description": "Job-board REST API on Express and plain Postgres with its own email/password sign-in, Stripe billing and an ATS import webhook.",
+  "findings": [
+    {
+      "rule": "env-not-ignored",
+      "file": ".env.production",
+      "line": 1
+    },
+    {
+      "rule": "cors-wildcard",
+      "file": "src/app.js",
+      "line": 10
+    },
+    {
+      "rule": "hardcoded-secret",
+      "file": "src/lib/tokens.js",
+      "line": 4
+    },
+    {
+      "rule": "dead-export",
+      "file": "src/middleware/auth.js",
+      "line": 20
+    },
+    {
+      "rule": "auth-missing",
+      "file": "src/routes/applications.js",
+      "line": 27
+    },
+    {
+      "rule": "no-rate-limit",
+      "file": "src/routes/auth.js",
+      "line": 67
+    },
+    {
+      "rule": "missing-module",
+      "file": "src/routes/billing.js",
+      "line": 5
+    },
+    {
+      "rule": "open-redirect",
+      "file": "src/routes/companies.js",
+      "line": 24
+    },
+    {
+      "rule": "auth-missing",
+      "file": "src/routes/companies.js",
+      "line": 36
+    },
+    {
+      "rule": "debug-route",
+      "file": "src/routes/debug.js",
+      "line": 6
+    },
+    {
+      "rule": "null-ownership",
+      "file": "src/routes/jobs.js",
+      "line": 71
+    },
+    {
+      "rule": "hardcoded-secret",
+      "file": ".env.production",
+      "line": 1
+    }
+  ],
+  "corrections": [
+    "Added hardcoded-secret at .env.production:1 after the first run: the file is not git-ignored and holds a database URL with a password."
+  ]
+}

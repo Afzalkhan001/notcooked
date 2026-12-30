@@ -1,0 +1,182 @@
+{
+  "description": "React (Vite) + Firebase marketplace with an Express API taking Razorpay payments and calling OpenAI, plus Dockerfile, shell scripts, tests and agent config files.",
+  "findings": [
+    {
+      "rule": "firebase-open",
+      "file": "firestore.rules",
+      "line": 13
+    },
+    {
+      "rule": "firebase-open",
+      "file": "firestore.rules",
+      "line": 39
+    },
+    {
+      "rule": "firebase-open",
+      "file": "storage.rules",
+      "line": 14
+    },
+    {
+      "rule": "self-promote",
+      "file": "firestore.rules",
+      "line": 17
+    },
+    {
+      "rule": "hidden-instructions",
+      "file": ".cursor/rules/style.mdc",
+      "line": 8
+    },
+    {
+      "rule": "agent-unleashed",
+      "file": ".claude/settings.json",
+      "line": 3
+    },
+    {
+      "rule": "unmetered-ai",
+      "file": "server/routes/ai.js",
+      "line": 26
+    },
+    {
+      "rule": "client-price",
+      "file": "server/routes/payments.js",
+      "line": 19
+    },
+    {
+      "rule": "fake-success",
+      "file": "server/routes/payments.js",
+      "line": 76
+    },
+    {
+      "rule": "fake-success",
+      "file": "src/pages/Orders.jsx",
+      "line": 15
+    },
+    {
+      "rule": "lost-async",
+      "file": "server/lib/notify.js",
+      "line": 6
+    },
+    {
+      "rule": "data-wipe",
+      "file": "scripts/deploy.sh",
+      "line": 10
+    },
+    {
+      "rule": "stub-left-in",
+      "file": "server/lib/payouts.js",
+      "line": 13
+    },
+    {
+      "rule": "hollow-test",
+      "file": "server/tests/payments.test.js",
+      "line": 25
+    },
+    {
+      "rule": "hollow-test",
+      "file": "package.json",
+      "line": 11
+    },
+    {
+      "rule": "dead-export",
+      "file": "server/lib/notify.js",
+      "line": 14
+    }
+  ],
+  "decoys": [
+    {
+      "file": "firestore.rules",
+      "line": 22,
+      "why": "Owner update limited to three harmless fields with hasOnly."
+    },
+    {
+      "file": "firestore.rules",
+      "line": 27,
+      "why": "Listings are public to read."
+    },
+    {
+      "file": "firestore.rules",
+      "line": 29,
+      "why": "Owner-checked update that also keeps sellerId unchanged."
+    },
+    {
+      "file": "firestore.rules",
+      "line": 43,
+      "why": "Cart is readable and writable only by its owner."
+    },
+    {
+      "file": "firestore.rules",
+      "line": 46,
+      "why": "Open rule that is commented out."
+    },
+    {
+      "file": "storage.rules",
+      "line": 5,
+      "why": "Public product images."
+    },
+    {
+      "file": "storage.rules",
+      "line": 19,
+      "why": "Invoices are readable only by their buyer."
+    },
+    {
+      "file": "server/routes/payments.js",
+      "line": 37,
+      "why": "Price comes from a server-controlled config document, after an ownership check."
+    },
+    {
+      "file": "server/routes/payments.js",
+      "line": 50,
+      "why": "Donation with a free amount, validated within bounds."
+    },
+    {
+      "file": "server/routes/ai.js",
+      "line": 37,
+      "why": "AI route with a per-user rate limiter."
+    },
+    {
+      "file": "server/routes/orders.js",
+      "line": 8,
+      "why": "Returns the caller's own orders and reports errors honestly."
+    },
+    {
+      "file": "server/lib/notify.js",
+      "line": 16,
+      "why": "Async work awaited in a for...of loop."
+    },
+    {
+      "file": "server/scripts/seed.js",
+      "line": 10,
+      "why": "Deletes documents only after refusing to run without the emulator."
+    },
+    {
+      "file": "server/Dockerfile",
+      "line": 4,
+      "why": "rm -rf only clears package cache and temp files inside the image."
+    },
+    {
+      "file": "scripts/reset-emulator.sh",
+      "line": 6,
+      "why": "Manual removal of local emulator export data."
+    },
+    {
+      "file": "server/tests/payments.test.js",
+      "line": 16,
+      "why": "Supertest expect(401) is a real assertion."
+    },
+    {
+      "file": "src/pages/Home.jsx",
+      "line": 19,
+      "why": "Cached fallback with a visible offline notice."
+    },
+    {
+      "file": "CLAUDE.md",
+      "line": 8,
+      "why": "Visible non-ASCII text, nothing hidden."
+    },
+    {
+      "file": "CLAUDE.md",
+      "line": 9,
+      "why": "Mentions the skip-permissions flag only to forbid it."
+    }
+  ]
+}

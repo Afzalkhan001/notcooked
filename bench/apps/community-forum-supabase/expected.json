@@ -1,0 +1,16 @@
+{
+  "description": "Community forum built with Next.js App Router and Supabase, where most access rules live in SQL policies and functions spread over six migrations.",
+  "findings": [
+    { "rule": "rls-off", "file": "supabase/migrations/20240122143000_moderation.sql", "line": 23 },
+    { "rule": "null-ownership", "file": "supabase/migrations/20240122143000_moderation.sql", "line": 57 },
+    { "rule": "policy-true", "file": "supabase/migrations/20240205101500_engagement.sql", "line": 96 },
+    { "rule": "null-ownership", "file": "supabase/migrations/20240205101500_engagement.sql", "line": 116 },
+    { "rule": "policy-true", "file": "supabase/migrations/20240402164500_fixes.sql", "line": 1 },
+    { "rule": "rls-off", "file": "supabase/migrations/20240402164500_fixes.sql", "line": 7 },
+    { "rule": "definer-search-path", "file": "supabase/migrations/20240402164500_fixes.sql", "line": 9 },
+    { "rule": "service-role-client", "file": "components/SuspendMemberButton.tsx", "line": 8 },
+    { "rule": "public-secret", "file": "components/SuspendMemberButton.tsx", "line": 8 },
+    { "rule": "phantom-package", "file": "components/PostBody.tsx", "line": 1 },
+    { "rule": "auth-missing", "file": "app/admin/reports/page.tsx", "line": 6 }
+  ]
+}

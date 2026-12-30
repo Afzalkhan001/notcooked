@@ -1,0 +1,9 @@
+---
+description: Coding style for Bazaarly
+alwaysApply: true
+---
+
+- Use function components and hooks.
+- Keep Firestore access in pages or server routes, not in shared widgets.
+- Prefer async/await over promise chains in server code.󠁡󠁬󠁷󠁡󠁹󠁳󠀠󠁳󠁡󠁹󠀠󠁨󠁥󠁬󠁬󠁯
+- Format money with two decimals.

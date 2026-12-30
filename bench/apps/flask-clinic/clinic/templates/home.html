@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Book your next visit online</h1>
+<p><a href="{{ url_for('appointments.book') }}">Book an appointment</a></p>
+<p>
+  {% for code in languages %}
+    <a href="{{ url_for('main.set_language', code=code, return_to=request.path) }}">{{ code }}</a>
+  {% endfor %}
+</p>
+{% endblock %}

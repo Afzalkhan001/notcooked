@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}{{ patient.full_name }}{% endblock %}
+{% block content %}
+<h1>{{ patient.full_name }}</h1>
+<form method="post">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <label>Phone <input name="phone" value="{{ patient.phone or '' }}"></label>
+  <label>Notes <textarea name="notes">{{ patient.notes }}</textarea></label>
+  <button>Save</button>
+</form>
+<h2>Lab results</h2>
+<ul>
+  {% for result in patient.lab_results %}<li>{{ result.panel }}: {{ result.summary }}</li>{% endfor %}
+</ul>
+{% endblock %}

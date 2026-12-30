@@ -1,0 +1,53 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  CLIENT
+  ADMIN
+}
+
+enum Status {
+  PENDING
+  CONFIRMED
+  CANCELLED
+}
+
+model User {
+  id           String        @id
+  email        String        @unique
+  name         String?
+  role         Role          @default(CLIENT)
+  appointments Appointment[]
+}
+
+model Service {
+  id              String        @id @default(cuid())
+  name            String
+  durationMinutes Int
+  priceCents      Int
+  depositCents    Int
+  active          Boolean       @default(true)
+  appointments    Appointment[]
+}
+
+model Appointment {
+  id              String    @id @default(cuid())
+  userId          String
+  serviceId       String
+  startsAt        DateTime
+  status          Status    @default(PENDING)
+  notes           String?
+  paymentIntentId String?
+  remindedAt      DateTime?
+  user            User      @relation(fields: [userId], references: [id])
+  service         Service   @relation(fields: [serviceId], references: [id])
+
+  @@index([userId])
+  @@index([startsAt])
+}

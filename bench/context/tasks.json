@@ -1,0 +1,65 @@
+{
+  "$comment": "Context retrieval tasks. 'gold' lists what a developer needs to see to do the task. Written by hand before tuning; add tasks written by someone else to make this meaningful.",
+  "tasks": [
+    {
+      "id": "notcooked-new-rule",
+      "root": ".",
+      "task": "add a new rule that flags open redirects",
+      "gold": { "symbols": ["ALL_RULES", "finding"], "files": ["packages/core/src/rules/index.ts", "packages/core/src/rules/rule.ts"] }
+    },
+    {
+      "id": "notcooked-score",
+      "root": ".",
+      "task": "make the scan score penalise medium findings more",
+      "gold": { "symbols": ["scoreOf"], "files": ["packages/core/src/scan.ts"] }
+    },
+    {
+      "id": "notcooked-suppression",
+      "root": ".",
+      "task": "allow notcooked-ignore suppression comments to name several rules",
+      "gold": { "symbols": ["inlineSuppression"], "files": ["packages/core/src/scan.ts"] }
+    },
+    {
+      "id": "notcooked-python-routes",
+      "root": ".",
+      "task": "detect Flask blueprint routes in the Python parser",
+      "gold": { "symbols": ["extractPython"], "files": ["packages/core/src/parse/python.ts"] }
+    },
+    {
+      "id": "notcooked-mcp-tool",
+      "root": ".",
+      "task": "add an MCP tool that lists all routes",
+      "gold": { "symbols": ["createServer"], "files": ["packages/mcp/src/server.ts"] }
+    },
+    {
+      "id": "notcooked-conventions",
+      "root": ".",
+      "task": "detect the test framework convention for Mocha",
+      "gold": { "symbols": ["detectConventions"], "files": ["packages/core/src/brain.ts"] }
+    },
+    {
+      "id": "notcooked-sql-split",
+      "root": ".",
+      "task": "fix splitting SQL migrations that contain dollar quoted function bodies",
+      "gold": { "symbols": ["splitSql"], "files": ["packages/core/src/parse/sql.ts"] }
+    },
+    {
+      "id": "shop-pay-auth",
+      "root": "bench/apps/next-supabase-shop",
+      "task": "only the order owner may pay for an order",
+      "gold": { "symbols": ["POST", "requireUser"], "files": ["app/api/orders/[id]/pay/route.ts", "lib/auth.ts"] }
+    },
+    {
+      "id": "shop-loyalty-rls",
+      "root": "bench/apps/next-supabase-shop",
+      "task": "add row level security to loyalty points",
+      "gold": { "symbols": ["public.loyalty_points"], "files": ["supabase/migrations/20250101000000_init.sql"] }
+    },
+    {
+      "id": "notes-delete-owner",
+      "root": "bench/apps/fastapi-notes",
+      "task": "users should only delete their own notes",
+      "gold": { "symbols": ["delete_note", "get_current_user"], "files": ["app/main.py", "app/auth.py"] }
+    }
+  ]
+}

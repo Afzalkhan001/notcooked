@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>{{ greeting }}, {{ g.user.name }}</h1>
+<form action="{{ url_for('reports.find') }}" method="get">
+  <label>Find a report <input type="search" name="name"></label>
+  <button type="submit">Find</button>
+</form>
+<form action="{{ url_for('reports.delete') }}" method="post">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <table>
+    <thead>
+      <tr>
+        <th></th>
+        <th><a href="{{ url_for('reports.index', sort='name') }}">Name</a></th>
+        <th><a href="{{ url_for('reports.index', sort='region') }}">Region</a></th>
+        <th><a href="{{ url_for('reports.index', sort='updated') }}">Updated</a></th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for report in reports %}
+      <tr>
+        <td><input type="checkbox" name="report_id" value="{{ report.id }}" aria-label="Select {{ report.name }}"></td>
+        <td><a href="{{ url_for('reports.detail', report_id=report.id) }}">{{ report.name }}</a></td>
+        <td>{{ report.region }}</td>
+        <td>{{ report.updated_at.strftime("%d %b %Y") }}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="4">No reports yet. Create your first one below.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <button type="submit">Delete selected</button>
+</form>
+<h2>New report</h2>
+<form action="{{ url_for('reports.create') }}" method="post">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <label>Name <input name="name" maxlength="200" required></label>
+  <label>Region <input name="region" value="{{ g.user.default_region }}"></label>
+  <label>Notes <textarea name="notes"></textarea></label>
+  <button type="submit">Create report</button>
+</form>
+{% endblock %}

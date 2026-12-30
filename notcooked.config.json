@@ -1,0 +1,6 @@
+{
+  "$comment": "NotCooked scanning its own repo. Benchmark apps and the website's sample are deliberately insecure, so they are left out.",
+  "ignore": ["bench/apps/", "apps/site/samples/", "plugins/notcooked/server/notcooked.mjs"],
+  "rules": {},
+  "suppressions": []
+}

@@ -1,0 +1,35 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isPhoto() {
+      return request.resource.contentType.matches('image/.*')
+        && request.resource.size < 5 * 1024 * 1024;
+    }
+
+    function courierOf(orderId) {
+      return firestore.get(/databases/(default)/documents/orders/$(orderId)).data.courierId;
+    }
+
+    match /menu-photos/{restaurantId}/{file} {
+      allow read: if true;
+      allow write: if request.auth.token.staff == true && isPhoto();
+    }
+
+    // Photos of the driving licence, front and back.
+    match /courier-licences/{uid}/{file} {
+      allow read: if request.auth != null;
+      allow create: if request.auth.uid == uid && isPhoto();
+    }
+
+    // The courier takes a photo at the front door.
+    match /delivery-proofs/{orderId}/{file} {
+      allow read;
+      allow create: if request.auth.uid == courierOf(orderId) && isPhoto();
+    }
+
+    match /receipts/{uid}/{file} {
+      allow read: if request.auth.uid == uid;
+    }
+  }
+}

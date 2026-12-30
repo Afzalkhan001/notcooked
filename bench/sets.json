@@ -1,0 +1,107 @@
+[
+  {
+    "name": "Built with the rules",
+    "about": "Written together with the first rules, by the same author. Shows the rules work as designed, nothing more.",
+    "apps": [
+      "fastapi-notes",
+      "next-supabase-shop"
+    ]
+  },
+  {
+    "name": "First unseen set",
+    "about": "Written by separate Claude agents that did not see the rules' code. The misses and false alarms of the first run were then used to improve the rules, so today's numbers for this set are no longer a fair test.",
+    "apps": [
+      "booking-next-supabase",
+      "community-forum-supabase",
+      "express-pg-api",
+      "fastapi-shop",
+      "flask-clinic",
+      "next-pages-courses",
+      "next-prisma-teams",
+      "vite-supabase-crm"
+    ],
+    "firstRun": {
+      "date": "2026-12-23",
+      "planted": 90,
+      "reported": 112,
+      "matched": 68
+    }
+  },
+  {
+    "name": "Second unseen set",
+    "about": "Four more apps, written by a separate Claude agent after the rules had been improved on the first unseen set, and scored once before any rule was changed again.",
+    "apps": [
+      "express-mongo-events",
+      "fastapi-supabase-gym",
+      "next-drizzle-invoices",
+      "next-supabase-petcare"
+    ],
+    "firstRun": {
+      "date": "2026-12-23",
+      "planted": 47,
+      "reported": 52,
+      "matched": 41
+    }
+  },
+  {
+    "name": "Vulnerability set (unseen)",
+    "about": "Three apps for the 13 vulnerability rules, written by a separate Claude agent that did not see the rules' code, and scored once before any of those rules was changed because of them. The agent's hand-off note listed the planted bugs, and it arrived after the rules were written but before the run; only fixes that came from unit tests and older apps were made in between.",
+    "apps": [
+      "express-helpdesk",
+      "flask-reports",
+      "next-content-studio"
+    ],
+    "firstRun": {
+      "date": "2026-12-23",
+      "planted": 37,
+      "reported": 28,
+      "matched": 27
+    }
+  },
+  {
+    "name": "Vibe coding set (unseen)",
+    "about": "Four apps for the 15 checks that came out of reading what goes wrong with AI-built apps, written by separate Claude agents that did not see the rules' code, and scored once before any rule was changed because of them. Four of the 30 misses were bugs NotCooked did report, a few lines away from the label (the agent had been told to label the start of the handler, not the amount or the answer). Counted as found, precision is 0.91 and recall 0.60. The labels were corrected afterwards. The other misses were used to improve the rules, so today's numbers for this set are no longer a fair test.",
+    "apps": [
+      "express-prisma-booking",
+      "fastapi-ai-tutor",
+      "next-supabase-aistudio",
+      "react-firebase-marketplace"
+    ],
+    "firstRun": {
+      "date": "2026-12-30",
+      "planted": 65,
+      "reported": 43,
+      "matched": 35
+    }
+  },
+  {
+    "name": "Second vibe coding set (unseen)",
+    "about": "Three more apps for the same 15 checks, on stacks the first set did not cover, written by a Claude agent that did not see the rules' code, and scored once before any rule was changed because of them. None of the 69 pieces of correct code that only look wrong was reported, but more than half of the planted bugs were missed: they sat behind classes, helpers and Firebase functions that the rules did not follow yet. The misses and the 7 false alarms were used to improve the rules, so today's numbers for this set are no longer a fair test. Two labels for Firebase storage rules were moved from public-bucket to firebase-open afterwards; both count as misses in the first run.",
+    "apps": [
+      "django-or-flask-clinic-ai",
+      "expo-firebase-delivery",
+      "next-supabase-coach"
+    ],
+    "firstRun": {
+      "date": "2026-12-30",
+      "planted": 52,
+      "reported": 31,
+      "matched": 24
+    }
+  },
+  {
+    "name": "Third vibe coding set (unseen)",
+    "about": "Three more apps for the same 15 checks (Next.js pages with edge functions, Express with controllers and Firebase, Django REST), written by three separate Claude agents that did not see the rules' code, and scored once before any rule was changed because of them. Of the 27 false alarms, 25 were one mistake repeated: NotCooked did not know that Django REST framework and django-storages are installed under other names than they are imported with. Without it, precision is 0.94. None of the 69 pieces of correct code that only look wrong was reported. The misses and false alarms were then used to improve the rules, so today's numbers for this set are no longer a fair test.",
+    "apps": [
+      "django-rest-tutoring",
+      "express-firebase-homerepair",
+      "next-supabase-fitclub"
+    ],
+    "firstRun": {
+      "date": "2026-12-30",
+      "planted": 53,
+      "reported": 58,
+      "matched": 31
+    }
+  }
+]

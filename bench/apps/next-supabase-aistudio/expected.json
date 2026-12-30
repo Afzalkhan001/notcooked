@@ -1,0 +1,187 @@
+{
+  "description": "Next.js App Router AI image studio with Supabase (tables, functions, views, storage), Stripe credit packs, OpenAI calls, GitHub workflows and vitest tests.",
+  "findings": [
+    {
+      "rule": "public-bucket",
+      "file": "supabase/migrations/20250315100000_storage.sql",
+      "line": 37
+    },
+    {
+      "rule": "public-bucket",
+      "file": "supabase/migrations/20250315100000_storage.sql",
+      "line": 20
+    },
+    {
+      "rule": "open-function",
+      "file": "supabase/migrations/20250308120000_functions_views.sql",
+      "line": 38
+    },
+    {
+      "rule": "open-function",
+      "file": "supabase/migrations/20250308120000_functions_views.sql",
+      "line": 59
+    },
+    {
+      "rule": "view-bypass",
+      "file": "supabase/migrations/20250308120000_functions_views.sql",
+      "line": 74
+    },
+    {
+      "rule": "self-promote",
+      "file": "supabase/migrations/20250301090000_schema.sql",
+      "line": 63
+    },
+    {
+      "rule": "policy-true",
+      "file": "supabase/migrations/20250301090000_schema.sql",
+      "line": 99
+    },
+    {
+      "rule": "unmetered-ai",
+      "file": "app/api/enhance/route.ts",
+      "line": 6
+    },
+    {
+      "rule": "client-price",
+      "file": "app/api/checkout/route.ts",
+      "line": 20
+    },
+    {
+      "rule": "fake-success",
+      "file": "app/api/variations/route.ts",
+      "line": 22
+    },
+    {
+      "rule": "lost-async",
+      "file": "app/api/projects/[id]/export/route.ts",
+      "line": 26
+    },
+    {
+      "rule": "ci-untrusted",
+      "file": ".github/workflows/triage.yml",
+      "line": 18
+    },
+    {
+      "rule": "ci-untrusted",
+      "file": ".github/workflows/preview.yml",
+      "line": 13
+    },
+    {
+      "rule": "data-wipe",
+      "file": "package.json",
+      "line": 7
+    },
+    {
+      "rule": "hollow-test",
+      "file": "tests/credits.test.ts",
+      "line": 16
+    },
+    {
+      "rule": "stub-left-in",
+      "file": "lib/moderation.ts",
+      "line": 8
+    }
+  ],
+  "decoys": [
+    {
+      "file": "supabase/migrations/20250301090000_schema.sql",
+      "line": 72,
+      "why": "Users update their own creator row, but column grants on lines 77-78 limit updates to bio and website, so tier and balance are protected."
+    },
+    {
+      "file": "supabase/migrations/20250301090000_schema.sql",
+      "line": 85,
+      "why": "Owner-checked policy for all commands on generations."
+    },
+    {
+      "file": "supabase/migrations/20250301090000_schema.sql",
+      "line": 91,
+      "why": "using (true) on a select of a shared template library; read only and intended."
+    },
+    {
+      "file": "supabase/migrations/20250301090000_schema.sql",
+      "line": 103,
+      "why": "Permissive delete policy that is commented out."
+    },
+    {
+      "file": "supabase/migrations/20250308120000_functions_views.sql",
+      "line": 1,
+      "why": "Security definer trigger function, not callable as an RPC."
+    },
+    {
+      "file": "supabase/migrations/20250308120000_functions_views.sql",
+      "line": 18,
+      "why": "Security definer function that checks auth.uid() against the target user."
+    },
+    {
+      "file": "supabase/migrations/20250308120000_functions_views.sql",
+      "line": 47,
+      "why": "Security definer without a caller check, but execute is revoked from public, anon and authenticated."
+    },
+    {
+      "file": "supabase/migrations/20250308120000_functions_views.sql",
+      "line": 82,
+      "why": "View declared with security_invoker."
+    },
+    {
+      "file": "supabase/migrations/20250315100000_storage.sql",
+      "line": 5,
+      "why": "Public bucket holding marketing showcase images."
+    },
+    {
+      "file": "supabase/migrations/20250315100000_storage.sql",
+      "line": 28,
+      "why": "Avatars are public by design."
+    },
+    {
+      "file": "supabase/migrations/20250315100000_storage.sql",
+      "line": 8,
+      "why": "Storage policy checks both bucket and owner folder."
+    },
+    {
+      "file": "app/api/generate/route.ts",
+      "line": 13,
+      "why": "AI call is behind a credit spend that fails when the balance is empty; errors are reported and refunded."
+    },
+    {
+      "file": "app/api/captions/route.ts",
+      "line": 12,
+      "why": "AI call is behind a per-user sliding window limiter."
+    },
+    {
+      "file": "app/api/tip/route.ts",
+      "line": 8,
+      "why": "Pay-what-you-like tip with validated minimum and maximum."
+    },
+    {
+      "file": "app/api/models/route.ts",
+      "line": 16,
+      "why": "Cached fallback is labelled stale, and an error is returned when there is no cache."
+    },
+    {
+      "file": "app/api/projects/[id]/archive/route.ts",
+      "line": 15,
+      "why": "Async map is awaited with Promise.all and failures are reported."
+    },
+    {
+      "file": ".github/workflows/ci.yml",
+      "line": 21,
+      "why": "Untrusted title and branch are passed through env and quoted."
+    },
+    {
+      "file": "package.json",
+      "line": 12,
+      "why": "Manual reset of the local database only."
+    },
+    {
+      "file": "scripts/reset-local.sh",
+      "line": 9,
+      "why": "Manual, confirmed reset of the local database."
+    },
+    {
+      "file": "tests/moderation.test.ts",
+      "line": 9,
+      "why": "Assertions live in a helper function."
+    }
+  ]
+}

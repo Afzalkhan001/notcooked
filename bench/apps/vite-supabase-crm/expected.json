@@ -1,0 +1,17 @@
+{
+  "description": "Multi-tenant sales CRM as a Vite React single-page app on Supabase with row-level security and edge functions.",
+  "findings": [
+    { "rule": "phantom-package", "file": "src/components/ImportContacts.tsx", "line": 3 },
+    { "rule": "public-secret", "file": "src/lib/adminClient.ts", "line": 5 },
+    { "rule": "service-role-client", "file": "src/lib/adminClient.ts", "line": 5 },
+    { "rule": "public-secret", "file": "src/lib/ai.ts", "line": 10 },
+    { "rule": "missing-export", "file": "src/pages/ContactDetail.tsx", "line": 5 },
+    { "rule": "missing-module", "file": "src/pages/Deals.tsx", "line": 2 },
+    { "rule": "auth-missing", "file": "supabase/functions/export-contacts/index.ts", "line": 8 },
+    { "rule": "webhook-unverified", "file": "supabase/functions/inbound-email/index.ts", "line": 9 },
+    { "rule": "definer-search-path", "file": "supabase/migrations/20250206120000_workspaces.sql", "line": 26 },
+    { "rule": "null-ownership", "file": "supabase/migrations/20250211093000_contacts_deals_notes.sql", "line": 49 },
+    { "rule": "policy-true", "file": "supabase/migrations/20250211093000_contacts_deals_notes.sql", "line": 64 },
+    { "rule": "rls-off", "file": "supabase/migrations/20250312100000_imports.sql", "line": 8 }
+  ]
+}

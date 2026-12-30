@@ -1,0 +1,17 @@
+{
+  "description": "Next.js App Router + Supabase vet booking app with server actions, route handlers, SQL migrations and one edge function.",
+  "findings": [
+    {"rule": "open-redirect", "file": "app/auth/callback/route.ts", "line": 13},
+    {"rule": "missing-module", "file": "app/dashboard/page.tsx", "line": 2},
+    {"rule": "auth-missing", "file": "app/clinic/actions.ts", "line": 12},
+    {"rule": "service-role-client", "file": "components/photo-uploader.tsx", "line": 6},
+    {"rule": "public-secret", "file": "components/photo-uploader.tsx", "line": 6},
+    {"rule": "public-secret", "file": "components/symptom-checker.tsx", "line": 16},
+    {"rule": "auth-missing", "file": "app/api/clinic/owners/route.ts", "line": 4},
+    {"rule": "webhook-unverified", "file": "app/api/webhooks/lab-results/route.ts", "line": 11},
+    {"rule": "definer-search-path", "file": "supabase/migrations/20250203100000_schema.sql", "line": 48},
+    {"rule": "policy-true", "file": "supabase/migrations/20250203100000_schema.sql", "line": 88},
+    {"rule": "rls-off", "file": "supabase/migrations/20250210140000_functions.sql", "line": 1},
+    {"rule": "null-ownership", "file": "supabase/migrations/20250210140000_functions.sql", "line": 39}
+  ]
+}

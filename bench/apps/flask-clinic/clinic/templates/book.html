@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Book an appointment{% endblock %}
+{% block content %}
+<h1>Book an appointment</h1>
+<form method="post">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <label>Doctor
+    <select name="doctor">
+      {% for doctor in doctors %}<option>{{ doctor }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>When <input type="datetime-local" name="starts_at" required></label>
+  <label>Reason <input name="reason" maxlength="255"></label>
+  <button>Book</button>
+</form>
+{% endblock %}

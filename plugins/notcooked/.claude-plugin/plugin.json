@@ -1,0 +1,14 @@
+{
+  "name": "notcooked",
+  "displayName": "NotCooked",
+  "description": "Audits AI-written code for security holes, asks you before a command wipes data, gives Claude just the code a task needs, and keeps parallel agents off each other's files.",
+  "author": { "name": "NotCooked contributors" },
+  "license": "MIT",
+  "keywords": ["security", "audit", "context", "mcp", "parallel-agents"],
+  "mcpServers": {
+    "notcooked": {
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/server/start.mjs", "mcp", "--dir", "${CLAUDE_PROJECT_DIR}"]
+    }
+  }
+}

@@ -1,0 +1,10 @@
+---
+description: Conventions for the React front end
+globs: web/src/**/*.tsx
+alwaysApply: false
+---
+
+- Function components only, with hooks for state.
+- Call the API through `callApi` in `web/src/api.ts`.
+- The page title uses the 👩‍🔧 emoji, buttons use plain words.
+- Show a short message when a request fails, never a blank page.

@@ -1,0 +1,16 @@
+{
+  "description": "Online course shop built with the Next.js Pages Router, Drizzle, iron-session and Stripe checkout, using a src directory and a ~/ path alias.",
+  "findings": [
+    { "rule": "hardcoded-secret", "file": "src/lib/session.ts", "line": 8 },
+    { "rule": "public-secret", "file": "src/lib/video.ts", "line": 9 },
+    { "rule": "dead-export", "file": "src/lib/analytics.ts", "line": 3 },
+    { "rule": "missing-module", "file": "src/pages/learn/[courseId].tsx", "line": 5 },
+    { "rule": "auth-missing", "file": "src/pages/admin/index.tsx", "line": 11 },
+    { "rule": "auth-missing", "file": "src/pages/api/enrollments/grant.ts", "line": 12 },
+    { "rule": "webhook-unverified", "file": "src/pages/api/webhooks/video.ts", "line": 6 },
+    { "rule": "open-redirect", "file": "src/pages/api/auth/logout.ts", "line": 9 },
+    { "rule": "no-rate-limit", "file": "src/pages/api/auth/reset-password.ts", "line": 14 },
+    { "rule": "cors-wildcard", "file": "src/pages/api/progress.ts", "line": 8 },
+    { "rule": "duplicate-function", "file": "src/pages/api/checkout.ts", "line": 9 }
+  ]
+}

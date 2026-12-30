@@ -1,0 +1,12 @@
+{
+  "name": "notcooked",
+  "description": "NotCooked for Claude Code",
+  "owner": { "name": "NotCooked contributors" },
+  "plugins": [
+    {
+      "name": "notcooked",
+      "source": "./plugins/notcooked",
+      "description": "Audits AI-written code for security holes, asks you before a command wipes data, gives Claude just the code a task needs, and keeps parallel agents off each other's files."
+    }
+  ]
+}

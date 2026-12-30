@@ -1,0 +1,17 @@
+{
+  "description": "Online store backend on FastAPI and SQLAlchemy with guest checkout, Stripe payments, shipping updates and an admin area.",
+  "findings": [
+    { "rule": "cors-wildcard", "file": "app/main.py", "line": 19 },
+    { "rule": "debug-route", "file": "app/main.py", "line": 40 },
+    { "rule": "auth-missing", "file": "app/routers/admin.py", "line": 33 },
+    { "rule": "no-rate-limit", "file": "app/routers/auth.py", "line": 30 },
+    { "rule": "duplicate-function", "file": "app/routers/cart.py", "line": 12 },
+    { "rule": "missing-export", "file": "app/routers/orders.py", "line": 12 },
+    { "rule": "null-ownership", "file": "app/routers/orders.py", "line": 18 },
+    { "rule": "open-redirect", "file": "app/routers/payments.py", "line": 47 },
+    { "rule": "webhook-unverified", "file": "app/routers/payments.py", "line": 77 },
+    { "rule": "phantom-package", "file": "app/routers/products.py", "line": 2 },
+    { "rule": "auth-missing", "file": "app/routers/products.py", "line": 42 },
+    { "rule": "hardcoded-secret", "file": "app/services/emails.py", "line": 7 }
+  ]
+}

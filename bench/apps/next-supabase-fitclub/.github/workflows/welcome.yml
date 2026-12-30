@@ -1,0 +1,29 @@
+name: Welcome
+
+on:
+  pull_request_target:
+    types: [opened]
+
+permissions:
+  pull-requests: write
+
+jobs:
+  greet:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      NUMBER: ${{ github.event.pull_request.number }}
+    steps:
+      - name: Label documentation changes
+        env:
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+        run: |
+          case "$BRANCH" in
+            docs/*) gh pr edit "$NUMBER" --add-label documentation ;;
+          esac
+
+      - name: Say thanks
+        run: |
+          gh pr comment "$NUMBER" \
+            --body "Thanks for working on ${{ github.event.pull_request.title }}! We usually reply within two days."

@@ -1,0 +1,17 @@
+{
+  "description": "TypeScript ES modules Express + Mongoose event-ticketing API with routers in separate files.",
+  "findings": [
+    {"rule": "env-not-ignored", "file": ".env", "line": 1},
+    {"rule": "hardcoded-secret", "file": ".env", "line": 3},
+    {"rule": "cors-wildcard", "file": "src/index.ts", "line": 22},
+    {"rule": "no-rate-limit", "file": "src/routes/auth.ts", "line": 56},
+    {"rule": "phantom-package", "file": "src/routes/events.ts", "line": 2},
+    {"rule": "auth-missing", "file": "src/routes/events.ts", "line": 29},
+    {"rule": "null-ownership", "file": "src/routes/orders.ts", "line": 66},
+    {"rule": "auth-missing", "file": "src/routes/promos.ts", "line": 38},
+    {"rule": "webhook-unverified", "file": "src/routes/webhooks.ts", "line": 34},
+    {"rule": "debug-route", "file": "src/routes/system.ts", "line": 24},
+    {"rule": "missing-module", "file": "src/services/tickets.ts", "line": 4},
+    {"rule": "dead-export", "file": "src/utils/pricing.ts", "line": 19}
+  ]
+}
