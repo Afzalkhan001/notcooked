@@ -4,7 +4,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -49,6 +49,21 @@ describe.skipIf(!existsSync(path.join(source, 'server/notcooked.mjs')))('Claude 
   };
   const edit = (root: string, session: string) => ({ session_id: session, tool_name: 'Edit', tool_input: { file_path: path.join(root, 'src/price.js'), old_string: 'a', new_string: 'b' } });
   const notcooked = (root: string, ...args: string[]) => spawnSync('node', [path.join(plugin, 'server/start.mjs'), ...args], { cwd: root, encoding: 'utf8', env: env(root) });
+
+  /** The server as an agent other than Claude Code starts it: once for all projects, with no project in its settings. */
+  const connectAny = async (cwd: string, options: { open?: string[]; modern?: boolean } = {}) => {
+    const open = options.open;
+    const client = new Client({ name: 'test', version: '1.0.0' }, { capabilities: open ? { roots: { listChanged: true } } : {}, ...(options.modern ? { versionNegotiation: { mode: 'auto' as const } } : {}) });
+    let asked = 0;
+    if (open) client.setRequestHandler('roots/list', () => (asked++, { roots: open.map((folder) => ({ uri: pathToFileURL(folder).href })) }));
+    const { CLAUDE_PROJECT_DIR: _, ...rest } = process.env as Record<string, string>;
+    await client.connect(new StdioClientTransport({ command: 'node', args: [path.join(plugin, 'server/start.mjs'), 'mcp', '--any-project'], env: { ...rest, NOTCOOKED_AGENT: '' }, cwd, stderr: 'ignore' }));
+    const find = async (query: string) => {
+      const r = await client.callTool({ name: 'notcooked_find_symbol', arguments: { query } });
+      return { error: !!r.isError, text: (r.content as Array<{ text: string }>)[0]!.text };
+    };
+    return { client, find, asked: () => asked };
+  };
 
   const connect = async (root: string) => {
     const manifest = JSON.parse(readFileSync(path.join(plugin, '.claude-plugin/plugin.json'), 'utf8')) as { mcpServers: { notcooked: Hook } };
@@ -122,4 +137,57 @@ describe.skipIf(!existsSync(path.join(source, 'server/notcooked.mjs')))('Claude 
       await client.close();
     }
   }, 30_000);
+
+  describe('installed once for all projects', () => {
+    it.each([['2025 protocol', false], ['2026 protocol', true]])('works on the folder the agent has open (%s)', async (_name, modern) => {
+      const elsewhere = path.join(tmp, `app folder ${modern}`);
+      mkdirSync(elsewhere, { recursive: true });
+      const root = project(`open ${modern}`);
+      const { client, find, asked } = await connectAny(elsewhere, { open: [root], modern });
+      try {
+        expect((await find('formatPrice')).text).toContain('src/price.js');
+        await find('formatPrice');
+        expect(asked()).toBe(1);
+        expect(existsSync(path.join(root, '.notcooked'))).toBe(true);
+        expect(existsSync(path.join(elsewhere, '.notcooked'))).toBe(false);
+      } finally {
+        await client.close();
+      }
+    });
+
+    it('follows the agent to another project, and leaves no claims behind', async () => {
+      const [a, b] = [project('first'), project('second')];
+      writeFileSync(path.join(b, 'src/tax.js'), 'function addTax(cents) {\n  return cents * 1.2;\n}\nmodule.exports = { addTax };\n');
+      const open = [a];
+      const { client, find } = await connectAny(tmp, { open });
+      try {
+        const claim = await client.callTool({ name: 'notcooked_claim', arguments: { paths: ['src/price.js'], reason: 'testing claims' } });
+        expect(claim.isError).toBeFalsy();
+        expect(readFileSync(path.join(a, '.git/notcooked/claims.json'), 'utf8')).toContain('src/price.js');
+        expect((await find('addTax')).text).toContain('No symbol matches');
+        open[0] = b;
+        await client.sendRootsListChanged();
+        await expect.poll(async () => (await find('addTax')).text).toContain('src/tax.js');
+        expect(readFileSync(path.join(a, '.git/notcooked/claims.json'), 'utf8')).not.toContain('src/price.js');
+      } finally {
+        await client.close();
+      }
+    });
+
+    it('uses the project it was started in when the agent cannot say, and refuses to guess outside one', async () => {
+      const root = project('started here');
+      const inside = await connectAny(path.join(root, 'src'));
+      const outside = await connectAny(tmp);
+      try {
+        expect((await inside.find('formatPrice')).text).toContain('src/price.js');
+        const r = await outside.find('formatPrice');
+        expect(r.error).toBe(true);
+        expect(r.text).toContain('could not tell which project is open');
+        expect(existsSync(path.join(tmp, '.notcooked'))).toBe(false);
+      } finally {
+        await inside.client.close();
+        await outside.client.close();
+      }
+    });
+  });
 });

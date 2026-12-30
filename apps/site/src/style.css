@@ -81,6 +81,7 @@ footer .brand { margin: 0; }
 .cmd, .case pre, figure { background: var(--panel); color: #eef0ea; }
 .cmd { display: grid; grid-template-columns: 1fr auto; --fg: #eef0ea; }
 .cmd pre { padding: 17px 18px; font-size: 14.5px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.cmd.long pre { max-height: 440px; overflow-y: auto; outline-offset: -3px; scrollbar-color: #5a6475 transparent; }
 .cmd button { align-self: start; border: 0; background: none; min-width: 86px; padding: 15px 16px; font-weight: 700; outline-offset: -4px; }
 .cmd button:hover { text-decoration: underline; text-underline-offset: 4px; }
 

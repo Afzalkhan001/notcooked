@@ -2,6 +2,7 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   ALL_RULES,
   assessDesign,
@@ -25,7 +26,7 @@ import {
   scanApart,
   type Severity,
 } from '@notcooked/core';
-import { McpServer } from '@modelcontextprotocol/server';
+import { inputRequired, McpServer, type ServerContext } from '@modelcontextprotocol/server';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import * as z from 'zod/v4';
 
@@ -60,8 +61,31 @@ export function resolveRoot(input?: string): string {
 /** Installed as a plugin, the server also starts in sessions opened outside any project. Never index those. */
 export function assertProjectFolder(root: string): void {
   if (root === path.parse(root).root || root === path.resolve(homedir())) {
-    throw new Error(`NotCooked works on one project at a time, and ${root} is ${root === path.parse(root).root ? 'a whole drive' : 'your home folder'}. Open Claude Code in a project folder to use it.`);
+    throw new Error(`NotCooked works on one project at a time, and ${root} is ${root === path.parse(root).root ? 'a whole drive' : 'your home folder'}. Open your agent in a project folder to use it.`);
   }
+}
+
+const PROJECT_FILES = ['package.json', 'deno.json', 'pyproject.toml', 'requirements.txt', 'manage.py', 'setup.py', 'Pipfile', 'notcooked.config.json'];
+
+/** The project a folder belongs to: the git repository around it, or else the nearest folder with a project file. */
+export function projectAround(folder: string): string | undefined {
+  const above: string[] = [];
+  for (let dir = path.resolve(folder); dir !== path.dirname(dir) && dir !== path.resolve(homedir()); dir = path.dirname(dir)) above.push(dir);
+  return above.find((dir) => existsSync(path.join(dir, '.git'))) ?? above.find((dir) => PROJECT_FILES.some((f) => existsSync(path.join(dir, f))));
+}
+
+/** The first folder a client says is open. The answer comes from the client, so nothing about it is taken for granted. */
+export function openFolder(answer: unknown): string | undefined {
+  const roots = (answer as { roots?: unknown } | undefined)?.roots;
+  for (const root of Array.isArray(roots) ? roots : []) {
+    try {
+      const folder = path.resolve(fileURLToPath((root as { uri: string }).uri));
+      if (statSync(folder).isDirectory()) return folder;
+    } catch {
+      /* not a folder on this computer */
+    }
+  }
+  return undefined;
 }
 
 const INSTRUCTIONS = `NotCooked keeps a compact map of this project's code. Before changing code, call notcooked_get_context with the task instead of reading whole folders. Before writing a helper or importing a name, call notcooked_find_symbol. After changing code, call notcooked_check_change and fix critical and high findings. For a security review, or when asked whether the project is safe to launch, call notcooked_audit. For the system design, or when asked whether it will scale, call notcooked_design.`;
@@ -93,10 +117,47 @@ export class AgentIdentity {
   }
 }
 
-/** Builds a server for one project folder. Each call returns a fresh instance. */
-export function createServer(root: string, identity = new AgentIdentity(new ClaimsStore(root))): McpServer {
+/** For a server that is installed once for all projects, instead of being started with one project's folder. */
+export interface AnyProject {
+  /** The project around the folder the server was started in, if there is one. */
+  startedIn: string | undefined;
+  /** Called when the client turns out to have another project open. */
+  onMove: (claims: ClaimsStore, identity: AgentIdentity) => void;
+}
+
+/** Builds a server for one project folder, or for whichever project the client has open. Each call returns a fresh instance. */
+export function createServer(root: string, identity = new AgentIdentity(new ClaimsStore(root)), any?: AnyProject): McpServer {
   const server = new McpServer({ name: SERVER_NAME, version: VERSION }, { instructions: INSTRUCTIONS });
-  const claims = new ClaimsStore(root);
+  let claims = new ClaimsStore(root);
+
+  let found = !any;
+  /** Asks the client which folder is open, once. Returns the question when the client still has to answer it. */
+  const findProject = (ctx: ServerContext) => {
+    if (!any || found) return undefined;
+    const envelope = ctx.mcpReq.envelope as Record<string, unknown> | undefined;
+    const can = (envelope?.['io.modelcontextprotocol/clientCapabilities'] ?? server.server.getClientCapabilities()) as { roots?: object } | undefined;
+    const answer = ctx.mcpReq.inputResponses?.open_folders;
+    if (can?.roots && !answer) return inputRequired({ inputRequests: { open_folders: inputRequired.listRoots() } });
+    const project = openFolder(answer) ?? any.startedIn;
+    if (!project) throw new Error('NotCooked could not tell which project is open. Open your agent in a project folder (one with a .git folder, a package.json or a pyproject.toml), or replace --any-project with --dir and the project’s path in the MCP settings.');
+    if (project !== root) {
+      root = project;
+      claims = new ClaimsStore(root);
+      identity = new AgentIdentity(claims);
+      any.onMove(claims, identity);
+    }
+    found = true;
+    return undefined;
+  };
+  if (any) {
+    server.server.setNotificationHandler('notifications/roots/list_changed', () => {
+      found = false;
+    });
+    const register = server.registerTool.bind(server) as (name: string, config: object, run: (args: object, ctx: ServerContext) => unknown) => unknown;
+    server.registerTool = ((name: string, config: object, run: (args: object, ctx: ServerContext) => unknown) =>
+      register(name, config, async (args, ctx) => findProject(ctx) ?? run(args, ctx))) as typeof server.registerTool;
+  }
+
   const who = (tool: string, args: object) => {
     assertProjectFolder(root);
     return identity.observe(tool, args as Record<string, unknown>);
@@ -506,7 +567,9 @@ Paths are project-relative. End a folder with "/" ("app/api/orders/"); globs wor
       description: 'Conventions, module map and decision log for this project (.notcooked/brain.md)',
       mimeType: 'text/markdown',
     },
-    async (uri) => {
+    async (uri, ctx) => {
+      const question = findProject(ctx);
+      if (question) return question;
       assertProjectFolder(root);
       await openProject(root);
       const text = readBrain(root) ?? 'This project has no .notcooked/brain.md yet. Run `notcooked init` or `notcooked brain` to create it.';
@@ -517,24 +580,37 @@ Paths are project-relative. End a folder with "/" ("app/api/orders/"); globs wor
   return server;
 }
 
-export async function startStdio(rootInput?: string): Promise<void> {
-  const root = resolveRoot(rootInput);
+export async function startStdio(rootInput?: string, options: { anyProject?: boolean } = {}): Promise<void> {
+  const startedIn = options.anyProject ? projectAround(process.cwd()) : undefined;
+  const root = startedIn ?? resolveRoot(rootInput);
   // Index once at start-up so the first tool call is fast; never write to stdout (it carries the protocol).
   // Projects that did not opt in to NotCooked are left untouched until a tool is used.
-  if (isNotCookedProject(root)) await openProject(root);
-  const claims = new ClaimsStore(root);
-  const identity = new AgentIdentity(claims);
+  if ((!options.anyProject || startedIn) && isNotCookedProject(root)) await openProject(root);
+  let claims = new ClaimsStore(root);
+  let identity = new AgentIdentity(claims);
   // Claims made before the server learned its session would otherwise outlive it until they expire.
-  process.on('exit', () => {
+  const release = () => {
     if (!identity.learned) {
       try {
-        claims.release(identity.agent);
+        // Releasing writes a file, so only do it where there is something to release.
+        if (claims.list().some((c) => c.agent === identity.agent)) claims.release(identity.agent);
       } catch {
         /* best effort */
       }
     }
-  });
+  };
+  process.on('exit', release);
+  const any: AnyProject | undefined = options.anyProject
+    ? {
+        startedIn,
+        onMove: (newClaims, newIdentity) => {
+          release();
+          claims = newClaims;
+          identity = newIdentity;
+        },
+      }
+    : undefined;
   for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => process.exit(0));
-  serveStdio(() => createServer(root, identity));
-  console.error(`${SERVER_NAME} ${VERSION} serving ${root} on stdio`);
+  serveStdio(() => createServer(root, identity, any));
+  console.error(`${SERVER_NAME} ${VERSION} serving ${any ? 'the open project' : root} on stdio`);
 }

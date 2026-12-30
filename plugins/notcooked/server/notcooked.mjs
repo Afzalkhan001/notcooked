@@ -29243,6 +29243,12 @@ function _ensureDefaultMemoizer() {
 function string2(params) {
   return _string(ZodString, params);
 }
+function email2(params) {
+  return _email(ZodEmail, params);
+}
+function url(params) {
+  return _url(ZodURL, params);
+}
 function number2(params) {
   return _number(ZodNumber, params);
 }
@@ -34778,6 +34784,9 @@ function modernOnlyStrictRejection(route, supportedVersions) {
 function parseSchema(schema, data) {
   return safeParse(schema, data);
 }
+function shapeKeys(schemas) {
+  return new Set(schemas.flatMap((schema) => Object.keys(schema.shape)));
+}
 function isStandardSchema(schema) {
   if (schema == null) return false;
   const schemaType = typeof schema;
@@ -34842,6 +34851,49 @@ async function validateStandardSchema(schema, data) {
     data: result.value
   };
 }
+function zodEmittedPattern(schema) {
+  const jsonSchema = toJSONSchema(schema, {
+    target: JSON_SCHEMA_CONVERSION_TARGET,
+    io: "input"
+  });
+  return typeof jsonSchema.pattern === "string" ? jsonSchema.pattern : void 0;
+}
+function datetimeReferenceSchemas(pattern) {
+  const fractionDigits = DATETIME_FRACTION_DIGITS.exec(pattern);
+  const precisions = [
+    void 0,
+    -1,
+    0
+  ];
+  if (fractionDigits) precisions.push(Number(fractionDigits[1]));
+  return [false, true].flatMap((local) => [false, true].flatMap((offset) => precisions.map((precision) => iso_exports.datetime({
+    local,
+    offset,
+    precision
+  }))));
+}
+function referencePatternsForFormat(format, pattern) {
+  let referenceSchemas;
+  switch (format) {
+    case "email":
+      referenceSchemas = [email2()];
+      break;
+    case "uri":
+      referenceSchemas = [url()];
+      break;
+    case "date":
+      referenceSchemas = [iso_exports.date()];
+      break;
+    case "date-time":
+      referenceSchemas = datetimeReferenceSchemas(pattern);
+      break;
+  }
+  return new Set(referenceSchemas.map((schema) => zodEmittedPattern(schema)).filter((emitted) => emitted !== void 0));
+}
+function isLibraryFormatPattern(format, pattern, vendor) {
+  if (vendor !== "zod") return true;
+  return referencePatternsForFormat(format, pattern).has(pattern);
+}
 function promptArgumentsFromStandardSchema(schema, logger = console) {
   const jsonSchema = standardSchemaToJsonSchema(schema, "input", logger);
   const properties = jsonSchema.properties || {};
@@ -34851,6 +34903,85 @@ function promptArgumentsFromStandardSchema(schema, logger = console) {
     description: prop?.description,
     required: required2.includes(name2)
   }));
+}
+function isJsonObject(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function convertStandardElicitationSchema(schema) {
+  try {
+    return standardSchemaToJsonSchema(schema, "input");
+  } catch (error2) {
+    const detail = error2 instanceof Error ? error2.message : String(error2);
+    throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Elicitation requestedSchema must describe an object with flat primitive properties: ${detail}`);
+  }
+}
+function isAnnotationOnlyJsonSchemaKeyword(key2) {
+  return ANNOTATION_ONLY_JSON_SCHEMA_KEYWORDS.has(key2) || key2.startsWith("x-");
+}
+function walkProperty(node2, path32, vendor, unsupported) {
+  if (!isJsonObject(node2)) return node2;
+  const allowedKeys = typeof node2.type === "string" && Object.hasOwn(PROPERTY_KEYS_BY_TYPE, node2.type) ? PROPERTY_KEYS_BY_TYPE[node2.type] : void 0;
+  if (allowedKeys === void 0) return node2;
+  const pruned = {};
+  for (const [key2, value] of Object.entries(node2)) if (allowedKeys.has(key2) || isAnnotationOnlyJsonSchemaKeyword(key2)) pruned[key2] = value;
+  else if (key2 === "pattern" && node2.type === "string" && typeof node2.format === "string") {
+    if (!SUPPORTED_STRING_FORMATS.has(node2.format)) pruned[key2] = value;
+    else if (typeof value !== "string" || !isLibraryFormatPattern(node2.format, value, vendor)) unsupported.push(`${path32}.${key2}`);
+  } else unsupported.push(`${path32}.${key2}`);
+  return pruned;
+}
+function walkRequestedSchema(converted, vendor) {
+  const pruned = {};
+  const unsupported = [];
+  for (const [key2, value] of Object.entries(converted)) if (key2 === "properties" && isJsonObject(value)) pruned[key2] = Object.fromEntries(Object.entries(value).map(([name2, node2]) => [name2, walkProperty(node2, `properties.${name2}`, vendor, unsupported)]));
+  else if (ROOT_KEYS.has(key2)) pruned[key2] = value;
+  else if (!isAnnotationOnlyJsonSchemaKeyword(key2)) unsupported.push(key2);
+  if (unsupported.length > 0) throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Elicitation requestedSchema contains unsupported JSON Schema constraint(s) after Standard Schema conversion: ${unsupported.join(", ")}`);
+  return pruned;
+}
+function describeUnsupportedProperties(pruned, fallback) {
+  if (!isJsonObject(pruned.properties)) return fallback;
+  const offenders = Object.entries(pruned.properties).filter(([, node2]) => !parseSchema(PrimitiveSchemaDefinitionSchema, node2).success).map(([name2]) => `properties.${name2}`);
+  return offenders.length > 0 ? offenders.join(", ") : fallback;
+}
+function findDroppedConstraintPaths(original, parsed, path32 = "") {
+  if (Array.isArray(original) && Array.isArray(parsed)) return original.flatMap((item, index) => findDroppedConstraintPaths(item, parsed[index], `${path32}[${index}]`));
+  if (!isJsonObject(original) || !isJsonObject(parsed)) return [];
+  return Object.entries(original).flatMap(([key2, value]) => {
+    const childPath = path32 ? `${path32}.${key2}` : key2;
+    if (!Object.prototype.hasOwnProperty.call(parsed, key2)) return isAnnotationOnlyJsonSchemaKeyword(key2) ? [] : [childPath];
+    return findDroppedConstraintPaths(value, parsed[key2], childPath);
+  });
+}
+function normalizeElicitInputParams(input) {
+  if (!isStandardSchema(input.requestedSchema)) return {
+    ...input,
+    mode: "form",
+    requestedSchema: input.requestedSchema
+  };
+  const vendor = input.requestedSchema["~standard"].vendor;
+  const pruned = walkRequestedSchema(convertStandardElicitationSchema(input.requestedSchema), vendor);
+  const parsed = parseSchema(ElicitRequestFormParamsSchema.shape.requestedSchema, pruned);
+  if (!parsed.success) throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Elicitation requestedSchema only supports flat primitive properties (string, number, integer, boolean, and string enums): ${describeUnsupportedProperties(pruned, parsed.error.message)}`);
+  const droppedConstraints = findDroppedConstraintPaths(pruned, parsed.data);
+  if (droppedConstraints.length > 0) throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Elicitation requestedSchema contains unsupported JSON Schema constraint(s) after Standard Schema conversion: ${droppedConstraints.join(", ")}`);
+  const danglingRequired = (parsed.data.required ?? []).filter((key2) => !Object.prototype.hasOwnProperty.call(parsed.data.properties, key2));
+  if (danglingRequired.length > 0) throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Elicitation requestedSchema lists required properties that are not defined in properties: ${danglingRequired.join(", ")}`);
+  return {
+    ...input,
+    mode: "form",
+    requestedSchema: parsed.data
+  };
+}
+function buildInputRequired(spec) {
+  const hasInputRequests = spec.inputRequests !== void 0 && Object.keys(spec.inputRequests).length > 0;
+  const hasRequestState = typeof spec.requestState === "string";
+  if (!hasInputRequests && !hasRequestState) throw new TypeError("inputRequired() requires at least one of inputRequests (with at least one entry) or requestState (spec: every InputRequiredResult MUST include at least one of the two)");
+  return {
+    resultType: "input_required",
+    ...spec.inputRequests !== void 0 && { inputRequests: spec.inputRequests },
+    ...spec.requestState !== void 0 && { requestState: spec.requestState }
+  };
 }
 function inputRequiredRoundsExceededMessage(method, maxRounds) {
   return `Multi-round-trip request '${method}' still required input after ${maxRounds} rounds (inputRequired.maxRounds)`;
@@ -35375,7 +35506,7 @@ function normalizeRawShapeSchema(schema) {
   if (!isStandardSchema(schema)) throw new TypeError("inputSchema/outputSchema/argsSchema must be a Standard Schema (e.g. z.object({...})) or a raw Zod shape ({ field: z.string() }).");
   return schema;
 }
-var BRANDS, OAuthError, SdkErrorCode, SdkError, SdkHttpError, FIRST_MODERN_PROTOCOL_VERSION, SUPPORTED_MODERN_PROTOCOL_VERSIONS, TOOL_RESULT_FOREIGN_FAMILY_KEYS, memo$1, REF_REWRITE_DATA_POSITION_KEYS, REF_REWRITE_NAME_MAP_KEYS, requestMethodKeys$1, notificationMethodKeys$1, resultMethodKeys, maps$1, rev2025RequestMethods, rev2025NotificationMethods, NOT_IN_ERA$1, rev2025Codec, memo2, CACHEABLE_RESULT_METHODS, RESULT_CACHE_HINT_FALLBACK, ProtocolErrorCode, ProtocolError, ResourceNotFoundError, UrlElicitationRequiredError, UnsupportedProtocolVersionError, MissingRequiredClientCapabilityError, DEFAULT_CACHE_TTL_MS, DEFAULT_CACHE_SCOPE, EXTENDED_RESULT_TYPE_METHODS, INPUT_REQUEST_METHODS_2026, maps, requestMethodKeys, notificationMethodKeys, rev2026RequestMethods, rev2026NotificationMethods, NOT_IN_ERA, REQUIRED_ENVELOPE_KEYS, rev2026Codec, wireResultSchemasMemo, MODERN_WIRE_REVISION, methodsOf, coreRequestsReceived, ALL_CODECS, states, isJSONRPCRequest, isJSONRPCNotification, isJSONRPCResultResponse, isJSONRPCErrorResponse, isInputRequiredResult, X_MCP_HEADER_KEY, RFC9110_TOKEN, PERMITTED_X_MCP_HEADER_TYPES, NON_REACHABLE_SUBSCHEMA_KEYWORDS, OBJECT_VALUED_SUBSCHEMA_KEYWORDS, HEADER_MISMATCH_ERROR_CODE, LADDER_ERROR_HTTP_STATUS, warnedZodFallback, JSON_SCHEMA_CONVERSION_TARGET, LOCAL_DEFINITION_REF, REQUEST_STATE_ONLY_LEG_PACING_MS, TRACE_CONTEXT_META_KEYS, DEFAULT_REQUEST_TIMEOUT_MSEC, RESERVED_ENVELOPE_META_KEYS, RETRY_PARAMS_KEYS, noHandlerErrors, noHandlerResponses, addExtensionMiddleware, NO_REQUEST_STATE, writeNegotiatedProtocolVersion, writeInstrumentation, Protocol, LOGGER, require_content_type, import_content_type, DURATION_BUCKETS, NOT_RECEIVER_ERRORS, INVALID_PARAMS2, RESOURCE_URI_METHODS, SKIPPED_METHODS, KNOWN_PROTOCOL_VERSIONS, STANDARD_ERROR_NAMES, METRIC_ATTRIBUTES, metaGetter, STDIO_DEFAULT_MAX_BUFFER_SIZE, ReadBuffer, TOOL_NAME_REGEX;
+var BRANDS, OAuthError, SdkErrorCode, SdkError, SdkHttpError, FIRST_MODERN_PROTOCOL_VERSION, SUPPORTED_MODERN_PROTOCOL_VERSIONS, TOOL_RESULT_FOREIGN_FAMILY_KEYS, memo$1, REF_REWRITE_DATA_POSITION_KEYS, REF_REWRITE_NAME_MAP_KEYS, requestMethodKeys$1, notificationMethodKeys$1, resultMethodKeys, maps$1, rev2025RequestMethods, rev2025NotificationMethods, NOT_IN_ERA$1, rev2025Codec, memo2, CACHEABLE_RESULT_METHODS, RESULT_CACHE_HINT_FALLBACK, ProtocolErrorCode, ProtocolError, ResourceNotFoundError, UrlElicitationRequiredError, UnsupportedProtocolVersionError, MissingRequiredClientCapabilityError, DEFAULT_CACHE_TTL_MS, DEFAULT_CACHE_SCOPE, EXTENDED_RESULT_TYPE_METHODS, INPUT_REQUEST_METHODS_2026, maps, requestMethodKeys, notificationMethodKeys, rev2026RequestMethods, rev2026NotificationMethods, NOT_IN_ERA, REQUIRED_ENVELOPE_KEYS, rev2026Codec, wireResultSchemasMemo, MODERN_WIRE_REVISION, methodsOf, coreRequestsReceived, ALL_CODECS, states, isJSONRPCRequest, isJSONRPCNotification, isJSONRPCResultResponse, isJSONRPCErrorResponse, isInputRequiredResult, X_MCP_HEADER_KEY, RFC9110_TOKEN, PERMITTED_X_MCP_HEADER_TYPES, NON_REACHABLE_SUBSCHEMA_KEYWORDS, OBJECT_VALUED_SUBSCHEMA_KEYWORDS, HEADER_MISMATCH_ERROR_CODE, LADDER_ERROR_HTTP_STATUS, warnedZodFallback, JSON_SCHEMA_CONVERSION_TARGET, LOCAL_DEFINITION_REF, DATETIME_FRACTION_DIGITS, ANNOTATION_ONLY_JSON_SCHEMA_KEYWORDS, ROOT_KEYS, PROPERTY_KEYS_BY_TYPE, SUPPORTED_STRING_FORMATS, inputRequired, REQUEST_STATE_ONLY_LEG_PACING_MS, TRACE_CONTEXT_META_KEYS, DEFAULT_REQUEST_TIMEOUT_MSEC, RESERVED_ENVELOPE_META_KEYS, RETRY_PARAMS_KEYS, noHandlerErrors, noHandlerResponses, addExtensionMiddleware, NO_REQUEST_STATE, writeNegotiatedProtocolVersion, writeInstrumentation, Protocol, LOGGER, require_content_type, import_content_type, DURATION_BUCKETS, NOT_RECEIVER_ERRORS, INVALID_PARAMS2, RESOURCE_URI_METHODS, SKIPPED_METHODS, KNOWN_PROTOCOL_VERSIONS, STANDARD_ERROR_NAMES, METRIC_ATTRIBUTES, metaGetter, STDIO_DEFAULT_MAX_BUFFER_SIZE, ReadBuffer, TOOL_NAME_REGEX;
 var init_src_DVkcFPAa = __esm({
   "node_modules/@modelcontextprotocol/server/dist/src-DVkcFPAa.mjs"() {
     init_chunk_vYduTEsO();
@@ -35983,6 +36114,60 @@ var init_src_DVkcFPAa = __esm({
     warnedZodFallback = false;
     JSON_SCHEMA_CONVERSION_TARGET = "draft-2020-12";
     LOCAL_DEFINITION_REF = /^#\/(\$defs|definitions)\/([^/~%]+)$/;
+    DATETIME_FRACTION_DIGITS = /\\\.\\d\{(\d+)\}/;
+    ANNOTATION_ONLY_JSON_SCHEMA_KEYWORDS = /* @__PURE__ */ new Set([
+      "$comment",
+      "deprecated",
+      "description",
+      "examples",
+      "readOnly",
+      "title",
+      "writeOnly"
+    ]);
+    ROOT_KEYS = /* @__PURE__ */ (() => /* @__PURE__ */ new Set(["$schema", ...Object.keys(ElicitRequestFormParamsSchema.shape.requestedSchema.shape)]))();
+    PROPERTY_KEYS_BY_TYPE = {
+      string: /* @__PURE__ */ shapeKeys([
+        StringSchemaSchema,
+        UntitledSingleSelectEnumSchemaSchema,
+        TitledSingleSelectEnumSchemaSchema,
+        LegacyTitledEnumSchemaSchema
+      ]),
+      number: /* @__PURE__ */ shapeKeys([NumberSchemaSchema]),
+      integer: /* @__PURE__ */ shapeKeys([NumberSchemaSchema]),
+      boolean: /* @__PURE__ */ shapeKeys([BooleanSchemaSchema]),
+      array: /* @__PURE__ */ shapeKeys([UntitledMultiSelectEnumSchemaSchema, TitledMultiSelectEnumSchemaSchema])
+    };
+    SUPPORTED_STRING_FORMATS = /* @__PURE__ */ (() => new Set(StringSchemaSchema.shape.format.unwrap().options))();
+    inputRequired = /* @__PURE__ */ Object.assign(buildInputRequired, {
+      elicit(params) {
+        try {
+          return {
+            method: "elicitation/create",
+            params: normalizeElicitInputParams(params)
+          };
+        } catch (error2) {
+          throw error2 instanceof ProtocolError ? new TypeError(error2.message, { cause: error2 }) : error2;
+        }
+      },
+      elicitUrl(params) {
+        return {
+          method: "elicitation/create",
+          params: {
+            ...params,
+            mode: "url"
+          }
+        };
+      },
+      createMessage(params) {
+        return {
+          method: "sampling/createMessage",
+          params
+        };
+      },
+      listRoots() {
+        return { method: "roots/list" };
+      }
+    });
     REQUEST_STATE_ONLY_LEG_PACING_MS = 250;
     TRACE_CONTEXT_META_KEYS = [
       TRACEPARENT_META_KEY,
@@ -46501,6 +46686,7 @@ var DEFAULT_MAX_REQUEST_BODY_SIZE;
 var init_dist2 = __esm({
   "node_modules/@modelcontextprotocol/server/dist/index.mjs"() {
     init_mcp_CmoAeoeF();
+    init_src_DVkcFPAa();
     DEFAULT_MAX_REQUEST_BODY_SIZE = 4 * 1024 * 1024;
   }
 });
@@ -47021,12 +47207,15 @@ __export(server_exports, {
   VERSION: () => VERSION2,
   assertProjectFolder: () => assertProjectFolder,
   createServer: () => createServer,
+  openFolder: () => openFolder,
+  projectAround: () => projectAround,
   resolveRoot: () => resolveRoot,
   startStdio: () => startStdio
 });
 import { existsSync as existsSync13, readFileSync as readFileSync14, statSync as statSync3 } from "node:fs";
 import { homedir as homedir4 } from "node:os";
 import path30 from "node:path";
+import { fileURLToPath as fileURLToPath2 } from "node:url";
 function reply(format, markdown, data) {
   if (format === ResponseFormat.JSON) {
     return { content: [{ type: "text", text: JSON.stringify(data, null, 2) }], structuredContent: data };
@@ -47041,12 +47230,58 @@ function resolveRoot(input) {
 }
 function assertProjectFolder(root) {
   if (root === path30.parse(root).root || root === path30.resolve(homedir4())) {
-    throw new Error(`NotCooked works on one project at a time, and ${root} is ${root === path30.parse(root).root ? "a whole drive" : "your home folder"}. Open Claude Code in a project folder to use it.`);
+    throw new Error(`NotCooked works on one project at a time, and ${root} is ${root === path30.parse(root).root ? "a whole drive" : "your home folder"}. Open your agent in a project folder to use it.`);
   }
 }
-function createServer(root, identity = new AgentIdentity(new ClaimsStore(root))) {
+function projectAround(folder) {
+  const above = [];
+  for (let dir = path30.resolve(folder); dir !== path30.dirname(dir) && dir !== path30.resolve(homedir4()); dir = path30.dirname(dir))
+    above.push(dir);
+  return above.find((dir) => existsSync13(path30.join(dir, ".git"))) ?? above.find((dir) => PROJECT_FILES.some((f) => existsSync13(path30.join(dir, f))));
+}
+function openFolder(answer) {
+  const roots = answer?.roots;
+  for (const root of Array.isArray(roots) ? roots : []) {
+    try {
+      const folder = path30.resolve(fileURLToPath2(root.uri));
+      if (statSync3(folder).isDirectory())
+        return folder;
+    } catch {
+    }
+  }
+  return void 0;
+}
+function createServer(root, identity = new AgentIdentity(new ClaimsStore(root)), any) {
   const server = new McpServer({ name: SERVER_NAME, version: VERSION2 }, { instructions: INSTRUCTIONS });
-  const claims = new ClaimsStore(root);
+  let claims = new ClaimsStore(root);
+  let found = !any;
+  const findProject = (ctx) => {
+    if (!any || found)
+      return void 0;
+    const envelope = ctx.mcpReq.envelope;
+    const can = envelope?.["io.modelcontextprotocol/clientCapabilities"] ?? server.server.getClientCapabilities();
+    const answer = ctx.mcpReq.inputResponses?.open_folders;
+    if (can?.roots && !answer)
+      return inputRequired({ inputRequests: { open_folders: inputRequired.listRoots() } });
+    const project = openFolder(answer) ?? any.startedIn;
+    if (!project)
+      throw new Error("NotCooked could not tell which project is open. Open your agent in a project folder (one with a .git folder, a package.json or a pyproject.toml), or replace --any-project with --dir and the project\u2019s path in the MCP settings.");
+    if (project !== root) {
+      root = project;
+      claims = new ClaimsStore(root);
+      identity = new AgentIdentity(claims);
+      any.onMove(claims, identity);
+    }
+    found = true;
+    return void 0;
+  };
+  if (any) {
+    server.server.setNotificationHandler("notifications/roots/list_changed", () => {
+      found = false;
+    });
+    const register = server.registerTool.bind(server);
+    server.registerTool = ((name2, config2, run3) => register(name2, config2, async (args2, ctx) => findProject(ctx) ?? run3(args2, ctx)));
+  }
   const who = (tool, args2) => {
     assertProjectFolder(root);
     return identity.observe(tool, args2);
@@ -47397,7 +47632,10 @@ ${conflictText(r.conflicts)}` }],
     title: "Project brain",
     description: "Conventions, module map and decision log for this project (.notcooked/brain.md)",
     mimeType: "text/markdown"
-  }, async (uri) => {
+  }, async (uri, ctx) => {
+    const question = findProject(ctx);
+    if (question)
+      return question;
     assertProjectFolder(root);
     await openProject(root);
     const text = readBrain(root) ?? "This project has no .notcooked/brain.md yet. Run `notcooked init` or `notcooked brain` to create it.";
@@ -47405,26 +47643,37 @@ ${conflictText(r.conflicts)}` }],
   });
   return server;
 }
-async function startStdio(rootInput) {
-  const root = resolveRoot(rootInput);
-  if (isNotCookedProject(root))
+async function startStdio(rootInput, options = {}) {
+  const startedIn = options.anyProject ? projectAround(process.cwd()) : void 0;
+  const root = startedIn ?? resolveRoot(rootInput);
+  if ((!options.anyProject || startedIn) && isNotCookedProject(root))
     await openProject(root);
-  const claims = new ClaimsStore(root);
-  const identity = new AgentIdentity(claims);
-  process.on("exit", () => {
+  let claims = new ClaimsStore(root);
+  let identity = new AgentIdentity(claims);
+  const release = () => {
     if (!identity.learned) {
       try {
-        claims.release(identity.agent);
+        if (claims.list().some((c) => c.agent === identity.agent))
+          claims.release(identity.agent);
       } catch {
       }
     }
-  });
+  };
+  process.on("exit", release);
+  const any = options.anyProject ? {
+    startedIn,
+    onMove: (newClaims, newIdentity) => {
+      release();
+      claims = newClaims;
+      identity = newIdentity;
+    }
+  } : void 0;
   for (const sig of ["SIGINT", "SIGTERM"])
     process.on(sig, () => process.exit(0));
-  serveStdio(() => createServer(root, identity));
-  console.error(`${SERVER_NAME} ${VERSION2} serving ${root} on stdio`);
+  serveStdio(() => createServer(root, identity, any));
+  console.error(`${SERVER_NAME} ${VERSION2} serving ${any ? "the open project" : root} on stdio`);
 }
-var SERVER_NAME, VERSION2, CHARACTER_LIMIT, ResponseFormat, responseFormat, READ_ONLY, INSTRUCTIONS, AgentIdentity;
+var SERVER_NAME, VERSION2, CHARACTER_LIMIT, ResponseFormat, responseFormat, READ_ONLY, PROJECT_FILES, INSTRUCTIONS, AgentIdentity;
 var init_server = __esm({
   "packages/mcp/dist/server.js"() {
     "use strict";
@@ -47441,6 +47690,7 @@ var init_server = __esm({
     })(ResponseFormat || (ResponseFormat = {}));
     responseFormat = _enum(ResponseFormat).default(ResponseFormat.MARKDOWN).describe("'markdown' for readable text (default), 'json' for structured data");
     READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
+    PROJECT_FILES = ["package.json", "deno.json", "pyproject.toml", "requirements.txt", "manage.py", "setup.py", "Pipfile", "notcooked.config.json"];
     INSTRUCTIONS = `NotCooked keeps a compact map of this project's code. Before changing code, call notcooked_get_context with the task instead of reading whole folders. Before writing a helper or importing a name, call notcooked_find_symbol. After changing code, call notcooked_check_change and fix critical and high findings. For a security review, or when asked whether the project is safe to launch, call notcooked_audit. For the system design, or when asked whether it will scale, call notcooked_design.`;
     AgentIdentity = class {
       claims;
@@ -48080,9 +48330,9 @@ program2.command("hooks").description("Install NotCooked\u2019s Claude Code hook
 program2.command("hook").description("Run a hook (called by Claude Code or git, not by people).").argument("<event>", "pre-tool-use | post-tool-use | session-start | session-end | pre-commit | post-commit").action(async (event) => {
   process.exitCode = await runHook(event);
 });
-program2.command("mcp").description("Run the NotCooked MCP server on stdio (what agents connect to).").option("-C, --dir <dir>", "project folder", ".").action(async (opts) => {
+program2.command("mcp").description("Run the NotCooked MCP server on stdio (what agents connect to).").option("-C, --dir <dir>", "project folder", ".").option("--any-project", "serve whichever project the agent has open, for one install that covers all projects").action(async (opts) => {
   const { startStdio: startStdio2 } = await Promise.resolve().then(() => (init_server(), server_exports));
-  await startStdio2(rootOf(opts.dir));
+  await startStdio2(rootOf(opts.dir), { anyProject: opts.anyProject });
 });
 var severities = ["critical", "high", "medium", "low"];
 program2.command("scan").description("Index the project and run the security and slop rules.").argument("[dir]", "project folder", ".").addOption(new Option("-f, --format <format>", "output format").choices(["text", "json", "sarif"]).default("text")).option("-o, --output <file>", "write the report to a file instead of stdout").option("--new", "only show findings that are not in .notcooked/baseline.json").option("--base <ref>", "only show findings that do not exist at this git ref, e.g. origin/main (for pull requests)").option("--online", "check imported packages against the npm and PyPI registries").option("--rule <ids...>", "only run these rules").addOption(new Option("--fail-on <severity>", "exit with code 1 if a finding at or above this severity remains").choices([...severities, "none"]).default("high")).option("--no-color", "plain text output").action(async (dir, opts) => {

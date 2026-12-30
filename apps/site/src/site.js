@@ -21,6 +21,21 @@ for (const cmd of document.querySelectorAll('.cmd')) {
   cmd.append(button);
 }
 
+// A link that copies something further down the page. Without this file it goes there instead.
+for (const link of document.querySelectorAll('[data-copy]')) {
+  const label = link.textContent;
+  link.addEventListener('click', async (e) => {
+    e.preventDefault();
+    try {
+      await navigator.clipboard.writeText(document.querySelector(link.dataset.copy).textContent.trim());
+      link.textContent = 'Copied. Paste it into your AI';
+      setTimeout(() => (link.textContent = label), 2600);
+    } catch {
+      location.hash = link.hash;
+    }
+  });
+}
+
 const menu = document.querySelector('.menu');
 menu?.addEventListener('click', (e) => e.target.closest('a') && (menu.open = false));
 addEventListener('keydown', (e) => {

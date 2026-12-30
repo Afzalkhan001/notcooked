@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- One install for all projects in any agent: `notcooked mcp --any-project` works on whichever project the agent has open. The website has a prompt that sets it up.
+- Closing the MCP server no longer leaves a `.notcooked` folder in projects where no file was claimed.
+
 ## 0.1.1
 
 - Imports of files that a build creates, such as `dist/` and generated clients, are no longer reported as missing. In 0.1.0 this failed the GitHub Action in projects that had not been built.

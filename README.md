@@ -104,6 +104,18 @@ The plugin is `plugins/notcooked`; `.claude-plugin/marketplace.json` lists it. I
 
 ## Use it with an AI coding agent
 
+### One install for all projects, in any agent
+
+Paste the prompt from [the website](https://afzalkhan001.github.io/notcooked/#prompt) into Claude Code, Codex, Cursor or another agent that can run commands, and it does the rest. By hand, for agents other than Claude Code:
+
+```
+git clone --depth 1 https://github.com/Afzalkhan001/notcooked notcooked-app
+```
+
+Then add an MCP server to the agent's settings for all projects, with the command `node` and the arguments `<full path>/notcooked-app/plugins/notcooked/server/start.mjs`, `mcp`, `--any-project`. The server asks the agent which folder is open. If the agent cannot say, it uses the project it was started in, and outside a project it refuses to guess.
+
+### In one project
+
 In your project, run:
 
 ```powershell

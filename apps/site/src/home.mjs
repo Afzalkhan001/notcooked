@@ -1,6 +1,7 @@
 // The home page. Everything it shows comes in through `d`, which build.mjs fills from NotCooked's own results.
 // A section with data-scene is a chapter of the moving picture in motion.js; a .sheet slides over it with longer reading.
 import { cap, command, esc, link, signal, text, when } from './html.mjs';
+import { installPrompt } from './prompt.mjs';
 
 const LEVELS = ['critical', 'high', 'medium', 'low'];
 
@@ -83,6 +84,7 @@ export function home(d) {
   const { total, wipe } = runs;
   // Two steps, because the one-line form with --marketplace needs a Claude Code from the last few months.
   const install = command(`claude plugin marketplace add ${repo}\nclaude plugin install notcooked@notcooked`);
+  const prompt = command(installPrompt(repo, TOOLS.length)).replace('<pre>', '<pre tabindex="0" aria-label="Install prompt">').replace('class="cmd"', 'class="cmd long"');
   const pct = (a, b) => `${Math.round((a / b) * 100)}%`;
   const onTarget = runs.sets.filter((s) => s.matched / s.reported >= 0.9 && s.matched / s.planted >= 0.8).length;
   const run = ({ name, apps, planted, reported, matched, repeated }) => `<li><div><h4>${esc(name)}</h4><p>${apps} apps, ${planted} planted problems</p>${repeated ? `<p class="note">${repeated} of the ${reported - matched} false alarms were one repeated mistake: Django REST framework installs under a different name than it is imported with. Without it, ${pct(matched, reported - repeated)} of the warnings were right.</p>` : ''}</div>
@@ -100,8 +102,8 @@ ${shopData(shop)}
 <div class="readout"><p class="hud"><span>Verdict</span> <b>${say(shop.counts)}</b></p>${tally(shop.counts)}</div>
 <h1><span>AI wrote your app.</span> <span>Are you cooked?</span></h1>
 <div class="pitch"><p class="lead">NotCooked reads your whole project and looks for missing sign-in checks, leaked keys, retired encryption, made-up packages and designs that break under load. Better us than a stranger.</p>
-<div>${install}
-<p class="note">For Claude Code: run both lines in a terminal. There are also steps for ${link('#install', 'the desktop app, VS Code, Cursor and GitHub')}. Free and open source.</p></div></div>
+<div><a class="go" href="#prompt" data-copy="#prompt pre" aria-live="polite">Copy the install prompt</a>
+<p class="note">Paste it into Claude Code, Codex, Cursor or another AI agent. It installs NotCooked for all your projects. You can also ${link('#install', 'read the prompt or install it by hand')}. Free and open source.</p></div></div>
 </div></section>
 
 <section class="steps" id="guard" data-scene="guard" data-ground="red"><div class="in">
@@ -199,7 +201,7 @@ ${compared.map((g) => `<div class="card gap" data-hot="${PART[g.id] ?? -1}"><p c
 
 <section class="sheet" id="mcp" data-ground="fog"><div class="in">
 <h2>An MCP server with ${TOOLS.length} tools</h2>
-<p class="lead">Your agent calls these by itself while it works. The Claude Code plugin sets the server up for you. Cursor and other agents that support MCP can <a href="#install">use the same server</a>.</p>
+<p class="lead">Your agent calls these by itself while it works. <a href="#prompt">One prompt</a> sets it up for all your projects, in Claude Code, Codex, Cursor and other agents that support MCP.</p>
 <dl class="notyet">${TOOLS.map(([name, what]) => `<div><dt><code>${name}</code></dt><dd>${what}</dd></div>`).join('\n')}</dl>
 <p class="wide">In every agent the names start with <code>notcooked_</code>. The wipe guard and the checks after each edit are hooks, not MCP tools, so those two need Claude Code.</p>
 </div></section>
@@ -227,24 +229,25 @@ ${compared.map((g) => `<div class="card gap" data-hot="${PART[g.id] ?? -1}"><p c
 <section class="scene install" id="install" data-scene="mark" data-ground="fog"><div class="in">
 <h2>Get uncooked</h2><p class="lead">Free and open source. It needs Node 24 or newer, and reads TypeScript, JavaScript, Python and SQL.</p>
 <ul class="ways">
-<li><h3>Claude Code</h3><p>One install brings the <a href="#mcp">MCP server</a>, the edit checks, the wipe guard and three commands: <code>/notcooked:audit</code>, <code>/notcooked:design</code> and <code>/notcooked:setup</code>.</p><p>Run this in a terminal, then start a new session:</p>${install}
+<li id="prompt"><h3>Let your AI install it</h3><p>Paste this into Claude Code, Codex, Cursor, Gemini CLI or any other agent that can run commands. It installs NotCooked once, for all your projects. It says what will be installed, so read it first.</p>${prompt}</li>
+<li><h3>Claude Code, by hand</h3><p>One install brings the <a href="#mcp">MCP server</a>, the edit checks, the wipe guard and three commands: <code>/notcooked:audit</code>, <code>/notcooked:design</code> and <code>/notcooked:setup</code>.</p><p>Run this in a terminal, then start a new session:</p>${install}
 <p><b>Desktop app:</b> open Customize, then Plugins. Choose Add, then Add marketplace, and enter <code>${repo}</code>. Then install NotCooked from the list.</p>
 <p><b>Claude Code in VS Code:</b> type <code>/plugins</code>, open Marketplaces, and enter <code>${repo}</code>.</p>
 <p class="note">Needs Claude Code 2.1.139 or newer. If it does not work, run <code>claude update</code> first.</p></li>
-<li><h3>Cursor and other agents</h3><p>Download NotCooked. There is nothing to build.</p>${command(`git clone ${github}`)}
-<p>Then add the MCP server, with your own two paths. This is the format of Cursor’s <code>.cursor/mcp.json</code>. Other agents need the same command and arguments.</p>${command(`{
+<li><h3>Cursor and other agents, by hand</h3><p>Download NotCooked into your home folder. There is nothing to build.</p>${command(`git clone --depth 1 ${github} notcooked-app`)}
+<p>Then add the MCP server to your settings for all projects, with your own path. In Cursor that is <code>.cursor/mcp.json</code> in your home folder. It works on whichever project you have open.</p>${command(`{
   "mcpServers": {
     "notcooked": {
       "command": "node",
       "args": [
-        "/path/to/notcooked/plugins/notcooked/server/start.mjs",
+        "/path/to/notcooked-app/plugins/notcooked/server/start.mjs",
         "mcp",
-        "--dir",
-        "/path/to/my-app"
+        "--any-project"
       ]
     }
   }
-}`)}</li>
+}`)}
+<p><b>Codex:</b> one command does the same.</p>${command('codex mcp add notcooked -- node /path/to/notcooked-app/plugins/notcooked/server/start.mjs mcp --any-project')}</li>
 <li><h3>Terminal</h3><p>Build it once, then point it at any project. Use <code>design</code> in place of <code>audit</code> to judge the architecture.</p>${command(`git clone ${github}\ncd ${repo.split('/')[1]}\nnpm install\nnpm run build:packages\nnpm run notcooked -- audit ../my-app`)}</li>
 <li><h3>GitHub Actions</h3><p>Fails a pull request only for problems that the pull request adds.</p>${command(`- uses: actions/checkout@v7\n  with: { fetch-depth: 0 }\n- uses: ${repo}@v0.1.1`)}</li>
 <li><h3>VS Code</h3><p>Findings in the Problems panel, and a view of which agent holds which file. Build the extension from the same folder.</p>${command('npm run package:vscode\ncode --install-extension apps/vscode/dist/notcooked.vsix')}</li>

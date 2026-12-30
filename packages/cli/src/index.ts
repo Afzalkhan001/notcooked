@@ -284,9 +284,10 @@ program
   .command('mcp')
   .description('Run the NotCooked MCP server on stdio (what agents connect to).')
   .option('-C, --dir <dir>', 'project folder', '.')
-  .action(async (opts: { dir: string }) => {
+  .option('--any-project', 'serve whichever project the agent has open, for one install that covers all projects')
+  .action(async (opts: { dir: string; anyProject?: boolean }) => {
     const { startStdio } = await import('@notcooked/mcp');
-    await startStdio(rootOf(opts.dir));
+    await startStdio(rootOf(opts.dir), { anyProject: opts.anyProject });
   });
 
 const severities: Severity[] = ['critical', 'high', 'medium', 'low'];

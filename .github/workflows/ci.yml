@@ -59,7 +59,7 @@ jobs:
         env:
           CLAUDE: ${{ matrix.claude }}
       - run: claude plugin marketplace add "$REPOSITORY"
-      - run: claude plugin install notcooked@notcooked
+      - run: claude plugin install notcooked@notcooked --scope user
       # Starts the MCP server from the installed copy, and asks it for its tools.
       - run: |
           printf '%s\n' \
