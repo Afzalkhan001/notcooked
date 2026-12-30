@@ -2,11 +2,20 @@
 
 Audits AI-written code for security holes, judges its system design, asks you before a command wipes data, gives Claude just the code a task needs, and keeps parallel agents off each other's files.
 
-Needs Node 24 or newer on your PATH. In Claude Code, run:
+Needs Node 24 or newer on your PATH. In a terminal:
 
 ```
-/plugin install notcooked --marketplace Afzalkhan001/notcooked
+claude plugin marketplace add Afzalkhan001/notcooked
+claude plugin install notcooked@notcooked
 ```
+
+Then start a new session. Other ways to do the same:
+
+- **Inside Claude Code:** `/plugin marketplace add Afzalkhan001/notcooked`, and after it `/plugin install notcooked@notcooked`. Send them one at a time.
+- **Desktop app:** Customize > Plugins > Add > Add marketplace, enter `Afzalkhan001/notcooked`, then install NotCooked from the list. Use it in Claude Code sessions: chats do not run a plugin's hooks or its local MCP server.
+- **VS Code:** type `/plugins`, open Marketplaces, and enter `Afzalkhan001/notcooked`.
+
+It needs Claude Code 2.1.139 or newer (`claude --version`, `claude update`).
 
 | Command | What it does |
 |---|---|

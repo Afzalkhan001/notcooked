@@ -72,13 +72,22 @@ Two rules look for encryption that has been retired: `old-tls` (SSL 2 and 3, TLS
 
 The shortest way in: one install brings the MCP server, the hooks and three commands, with nothing to build and no npm package. It needs Node 24+.
 
-In Claude Code:
+In a terminal:
 
 ```
-/plugin install notcooked --marketplace Afzalkhan001/notcooked
+claude plugin marketplace add Afzalkhan001/notcooked
+claude plugin install notcooked@notcooked
 ```
 
-From this folder, today:
+Then start a new session. Other ways to do the same:
+
+- **Inside Claude Code:** `/plugin marketplace add Afzalkhan001/notcooked`, and after it `/plugin install notcooked@notcooked`. Send them one at a time.
+- **Desktop app:** Customize > Plugins > Add > Add marketplace, enter `Afzalkhan001/notcooked`, then install NotCooked from the list. Use it in Claude Code sessions: chats do not run a plugin's hooks or its local MCP server.
+- **VS Code:** type `/plugins`, open Marketplaces, and enter `Afzalkhan001/notcooked`.
+
+It needs Claude Code 2.1.139 or newer (`claude --version`, `claude update`).
+
+From a copy of this repository on your computer:
 
 ```powershell
 claude plugin marketplace add ./

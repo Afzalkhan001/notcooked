@@ -81,6 +81,8 @@ export function home(d) {
     return `<a href="checks.html#${a}"><code>${a}</code></a>`;
   };
   const { total, wipe } = runs;
+  // Two steps, because the one-line form with --marketplace needs a Claude Code from the last few months.
+  const install = command(`claude plugin marketplace add ${repo}\nclaude plugin install notcooked@notcooked`);
   const pct = (a, b) => `${Math.round((a / b) * 100)}%`;
   const onTarget = runs.sets.filter((s) => s.matched / s.reported >= 0.9 && s.matched / s.planted >= 0.8).length;
   const run = ({ name, apps, planted, reported, matched, repeated }) => `<li><div><h4>${esc(name)}</h4><p>${apps} apps, ${planted} planted problems</p>${repeated ? `<p class="note">${repeated} of the ${reported - matched} false alarms were one repeated mistake: Django REST framework installs under a different name than it is imported with. Without it, ${pct(matched, reported - repeated)} of the warnings were right.</p>` : ''}</div>
@@ -98,8 +100,8 @@ ${shopData(shop)}
 <div class="readout"><p class="hud"><span>Verdict</span> <b>${say(shop.counts)}</b></p>${tally(shop.counts)}</div>
 <h1><span>AI wrote your app.</span> <span>Are you cooked?</span></h1>
 <div class="pitch"><p class="lead">NotCooked reads your whole project and looks for missing sign-in checks, leaked keys, retired encryption, made-up packages and designs that break under load. Better us than a stranger.</p>
-<div>${command(`/plugin install notcooked --marketplace ${repo}`)}
-<p class="note">For Claude Code. It also works from a ${link('#install', 'terminal, VS Code or GitHub')}. Free and open source.</p></div></div>
+<div>${install}
+<p class="note">For Claude Code: run both lines in a terminal. There are also steps for ${link('#install', 'the desktop app, VS Code, Cursor and GitHub')}. Free and open source.</p></div></div>
 </div></section>
 
 <section class="steps" id="guard" data-scene="guard" data-ground="red"><div class="in">
@@ -225,7 +227,10 @@ ${compared.map((g) => `<div class="card gap" data-hot="${PART[g.id] ?? -1}"><p c
 <section class="scene install" id="install" data-scene="mark" data-ground="fog"><div class="in">
 <h2>Get uncooked</h2><p class="lead">Free and open source. It needs Node 24 or newer, and reads TypeScript, JavaScript, Python and SQL.</p>
 <ul class="ways">
-<li><h3>Claude Code</h3><p>One install brings the <a href="#mcp">MCP server</a>, the edit checks, the wipe guard and three commands: <code>/notcooked:audit</code>, <code>/notcooked:design</code> and <code>/notcooked:setup</code>.</p>${command(`/plugin install notcooked --marketplace ${repo}`)}</li>
+<li><h3>Claude Code</h3><p>One install brings the <a href="#mcp">MCP server</a>, the edit checks, the wipe guard and three commands: <code>/notcooked:audit</code>, <code>/notcooked:design</code> and <code>/notcooked:setup</code>.</p><p>Run this in a terminal, then start a new session:</p>${install}
+<p><b>Desktop app:</b> open Customize, then Plugins. Choose Add, then Add marketplace, and enter <code>${repo}</code>. Then install NotCooked from the list.</p>
+<p><b>Claude Code in VS Code:</b> type <code>/plugins</code>, open Marketplaces, and enter <code>${repo}</code>.</p>
+<p class="note">Needs Claude Code 2.1.139 or newer. If it does not work, run <code>claude update</code> first.</p></li>
 <li><h3>Cursor and other agents</h3><p>Download NotCooked. There is nothing to build.</p>${command(`git clone ${github}`)}
 <p>Then add the MCP server, with your own two paths. This is the format of Cursor’s <code>.cursor/mcp.json</code>. Other agents need the same command and arguments.</p>${command(`{
   "mcpServers": {

@@ -20,7 +20,7 @@ The PRD's target is 40% fewer tokens with no drop in task success, over 20 real 
 
 1. Push to GitHub. Several benchmark apps contain `.env` files with fake keys, so secret scanning may raise alerts. Close them as "used in tests".
 2. Check that CI passes, including the `notcooked` job, which runs the Action on this repository. The Action's script has been tested locally, but the Action has never run on GitHub.
-3. Tag a release so other repositories can use the Action. From the first push, anyone who can read the repository can install the Claude Code plugin with `/plugin install notcooked --marketplace Afzalkhan001/notcooked`. CI does this on a clean Windows and Linux machine after every push. `v0.1.0` is tagged. For a later version, change the tag in the README, on the website and in `.github/workflows/example.yml`, then run Actions > Released Action.
+3. Tag a release so other repositories can use the Action. From the first push, anyone who can read the repository can install the Claude Code plugin with the two commands in the README. CI does this on clean Windows and Linux machines after every push, in an old and a new Claude Code. `v0.1.0` is tagged. For a later version, change the tag in the README, on the website and in `.github/workflows/example.yml`, then run Actions > Released Action.
 4. Publish the packages in this order. `npm pack --dry-run -w <name>` shows what would be sent.
 
    ```powershell
