@@ -55,8 +55,15 @@ jobs:
           node-version: '24'
       - run: npm install -g @anthropic-ai/claude-code@2.1.358
       - run: claude plugin install notcooked --marketplace "$REPOSITORY"
-      - run: claude mcp list | tee servers.txt
-      - run: grep -i 'notcooked.*connected' servers.txt
+      # Starts the MCP server from the installed copy, and asks it for its tools.
+      - run: |
+          printf '%s\n' \
+            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"1"}}}' \
+            '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+            '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' |
+            node ~/.claude/plugins/cache/notcooked/notcooked/*/server/start.mjs mcp --dir . > answers.txt
+          grep -o '"name":"notcooked_[a-z_]*"' answers.txt | sort -u | tee tools.txt
+          test "$(wc -l < tools.txt)" -eq 10
 
   notcooked:
     runs-on: ubuntu-latest
