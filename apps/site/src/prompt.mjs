@@ -12,6 +12,10 @@ Run "node --version" and "git --version". Node must be 24 or newer. If either is
 Step 2. If you are Claude Code, run these two commands, then go to step 4:
 claude plugin marketplace add ${repo}
 claude plugin install notcooked@notcooked --scope user
+If the first command cannot download it (for example "Failed to clone marketplace repository"), download it with git and add the folder instead. This works where Claude Code's own download does not:
+git clone --depth 1 https://github.com/${repo} <my home folder>/notcooked-app
+claude plugin marketplace add <my home folder>/notcooked-app
+claude plugin install notcooked@notcooked --scope user
 If the claude command is not found, tell me to open Customize > Plugins > Add > Add marketplace in the Claude app, enter ${repo}, and install NotCooked from the list.
 
 Step 3. If you are any other agent (Codex, Cursor, Gemini CLI and so on):

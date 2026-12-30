@@ -233,6 +233,7 @@ ${compared.map((g) => `<div class="card gap" data-hot="${PART[g.id] ?? -1}"><p c
 <li><h3>Claude Code, by hand</h3><p>One install brings the <a href="#mcp">MCP server</a>, the edit checks, the wipe guard and three commands: <code>/notcooked:audit</code>, <code>/notcooked:design</code> and <code>/notcooked:setup</code>.</p><p>Run this in a terminal, then start a new session:</p>${install}
 <p><b>Desktop app:</b> open Customize, then Plugins. Choose Add, then Add marketplace, and enter <code>${repo}</code>. Then install NotCooked from the list.</p>
 <p><b>Claude Code in VS Code:</b> type <code>/plugins</code>, open Marketplaces, and enter <code>${repo}</code>.</p>
+<p><b>“Failed to clone marketplace repository”?</b> Claude Code’s own download fails on some Windows computers. Download NotCooked with git and add the folder instead, and keep the folder:</p>${command(`git clone --depth 1 ${github} "$HOME/notcooked-app"\nclaude plugin marketplace add "$HOME/notcooked-app"\nclaude plugin install notcooked@notcooked`)}
 <p class="note">Needs Claude Code 2.1.139 or newer. If it does not work, run <code>claude update</code> first.</p></li>
 <li><h3>Cursor and other agents, by hand</h3><p>Download NotCooked into your home folder. There is nothing to build.</p>${command(`git clone --depth 1 ${github} notcooked-app`)}
 <p>Then add the MCP server to your settings for all projects, with your own path. In Cursor that is <code>.cursor/mcp.json</code> in your home folder. It works on whichever project you have open.</p>${command(`{

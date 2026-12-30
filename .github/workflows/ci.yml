@@ -69,6 +69,18 @@ jobs:
             node ~/.claude/plugins/cache/notcooked/notcooked/*/server/start.mjs mcp --dir . > answers.txt
           grep -o '"name":"notcooked_[a-z_]*"' answers.txt | sort -u | tee tools.txt
           test "$(wc -l < tools.txt)" -eq 10
+      # The way around it for computers where Claude Code cannot download from GitHub itself.
+      - run: |
+          claude plugin uninstall notcooked@notcooked
+          claude plugin marketplace remove notcooked
+          git clone --depth 1 "https://github.com/$REPOSITORY" "$HOME/notcooked-app"
+          claude plugin marketplace add "$HOME/notcooked-app"
+          claude plugin install notcooked@notcooked
+          git -C "$HOME/notcooked-app" pull
+          claude plugin marketplace update notcooked
+          claude plugin update notcooked@notcooked
+          claude plugin list | tee plugins.txt
+          grep -q "notcooked@notcooked" plugins.txt
 
   notcooked:
     runs-on: ubuntu-latest

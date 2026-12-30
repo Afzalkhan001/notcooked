@@ -15,6 +15,16 @@ Then start a new session. Other ways to do the same:
 - **Desktop app:** Customize > Plugins > Add > Add marketplace, enter `Afzalkhan001/notcooked`, then install NotCooked from the list. Use it in Claude Code sessions: chats do not run a plugin's hooks or its local MCP server.
 - **VS Code:** type `/plugins`, open Marketplaces, and enter `Afzalkhan001/notcooked`.
 
+**If it says "Failed to clone marketplace repository"**, download NotCooked with git and add the folder instead. Claude Code's own download fails on some Windows computers, for example where Mandatory ASLR is on, because Git's shell cannot run there.
+
+```
+git clone --depth 1 https://github.com/Afzalkhan001/notcooked "$HOME/notcooked-app"
+claude plugin marketplace add "$HOME/notcooked-app"
+claude plugin install notcooked@notcooked
+```
+
+Keep the folder: Claude Code reads the plugin from it. To update, run `git pull` in it, then `claude plugin marketplace update notcooked` and `claude plugin update notcooked@notcooked`.
+
 It needs Claude Code 2.1.139 or newer (`claude --version`, `claude update`).
 
 | Command | What it does |
