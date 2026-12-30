@@ -35,13 +35,15 @@ jobs:
       - run: npm test
       - run: node bench/run.mjs
 
-  # Installs the plugin from GitHub with the command in the README, on a computer that has never seen it.
+  # Installs the plugin from GitHub with the commands in the README, on a computer that has never seen it:
+  # in the oldest Claude Code that can run its hooks, and in a new one.
   install:
     if: github.event_name == 'push'
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
+        claude: ['2.1.139', '2.1.358']
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     defaults:
@@ -53,8 +55,11 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
-      - run: npm install -g @anthropic-ai/claude-code@2.1.358
-      - run: claude plugin install notcooked --marketplace "$REPOSITORY"
+      - run: npm install -g "@anthropic-ai/claude-code@$CLAUDE"
+        env:
+          CLAUDE: ${{ matrix.claude }}
+      - run: claude plugin marketplace add "$REPOSITORY"
+      - run: claude plugin install notcooked@notcooked
       # Starts the MCP server from the installed copy, and asks it for its tools.
       - run: |
           printf '%s\n' \
