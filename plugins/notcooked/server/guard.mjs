@@ -2,7 +2,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import path from "node:path";
+import path2 from "node:path";
 
 // packages/core/dist/util.js
 function parseJsonc(text) {
@@ -50,6 +50,21 @@ function parseJsonc(text) {
     return JSON.parse(out);
   } catch {
     return void 0;
+  }
+}
+
+// packages/core/dist/real-path.js
+import { realpathSync } from "node:fs";
+import path from "node:path";
+function realPath(p) {
+  const abs = path.resolve(p);
+  for (let at = abs; ; at = path.dirname(at)) {
+    try {
+      return path.join(realpathSync.native(at), path.relative(at, abs));
+    } catch {
+      if (path.dirname(at) === at)
+        return abs;
+    }
   }
 }
 
@@ -147,7 +162,7 @@ function database(ctx) {
       if (url)
         break;
       try {
-        url = /^\s*(?:export\s+)?DATABASE_URL\s*=\s*["']?([^"'\s#]+)/m.exec(readFileSync(path.join(dir, file), "utf8"))?.[1];
+        url = /^\s*(?:export\s+)?DATABASE_URL\s*=\s*["']?([^"'\s#]+)/m.exec(readFileSync(path2.join(dir, file), "utf8"))?.[1];
       } catch {
       }
     }
@@ -178,12 +193,13 @@ function locate(ctx, word) {
     return void 0;
   if (process.platform === "win32")
     p = p.replace(/^\/([a-z])(?=\/|$)/i, "$1:/").replace(/^\/(?:tmp|var\/tmp)(?=\/|$)/, tmpdir());
-  return path.resolve(ctx.cwd, p.replace(/[\\/]\*+(?:\.\*)?$/, path.sep).replace(/^\*+$/, ".") || ".");
+  return path2.resolve(ctx.cwd, p.replace(/[\\/]\*+(?:\.\*)?$/, path2.sep).replace(/^\*+$/, ".") || ".");
 }
-var inside = (parent, child) => {
-  const rel = path.relative(parent, child);
-  return rel === "" || !rel.startsWith("..") && !path.isAbsolute(rel);
+var under = (parent, child) => {
+  const rel = path2.relative(parent, child);
+  return rel === "" || !rel.startsWith("..") && !path2.isAbsolute(rel);
 };
+var inside = (parent, child) => under(parent, child) || under(realPath(parent), realPath(child));
 function removal(ctx, word) {
   const v = /^\$\{?(\w+)\}?[\\/]\*?$/.exec(word);
   if (v && !ctx.vars.get(v[1]) && !process.env[v[1]])
@@ -193,21 +209,21 @@ function removal(ctx, word) {
   const target = locate(ctx, word);
   if (!target)
     return void 0;
-  if (target === path.parse(target).root)
+  if (target === path2.parse(target).root)
     return "deletes the whole disk";
   if (inside(target, homedir()))
     return "deletes your home folder";
   if (inside(target, ctx.root))
     return "deletes this whole project";
-  if (path.basename(target) === ".git")
+  if (path2.basename(target) === ".git")
     return "deletes the history of this project, with every commit that was never pushed";
   if (inside(ctx.root, target)) {
-    if (/(^|[\\/])(?:node_modules|dist|build|out|coverage|\.next|\.nuxt|\.turbo|\.cache|\.venv|venv|__pycache__|target|tmp|temp)(?:[\\/]|$)/.test(path.relative(ctx.root, target)) || !existsSync(target))
+    if (/(^|[\\/])(?:node_modules|dist|build|out|coverage|\.next|\.nuxt|\.turbo|\.cache|\.venv|venv|__pycache__|target|tmp|temp)(?:[\\/]|$)/.test(path2.relative(ctx.root, target)) || !existsSync(target))
       return void 0;
     const lost = git(ctx, ["status", "--porcelain", "--untracked-files=all", "--", target]).split("\n").filter((l) => l.trim() && !/^.?D/.test(l)).length;
     return lost ? `deletes ${files(lost)} that ${lost === 1 ? "was" : "were"} never committed` : void 0;
   }
-  if ([tmpdir(), "/tmp", "/var/tmp", "/private/tmp", "/private/var/folders"].some((t) => inside(path.resolve(t), target)))
+  if ([tmpdir(), "/tmp", "/var/tmp", "/private/tmp", "/private/var/folders"].some((t) => inside(path2.resolve(t), target)))
     return void 0;
   if (/(^|[\\/])(?:node_modules|\.cache|__pycache__|\.npm|\.pnpm-store)(?:[\\/]|$)/.test(target))
     return void 0;
@@ -360,7 +376,7 @@ ${doc()}`, { remote: true, powershell: false });
   if (script && !ctx.remote) {
     for (const dir of [ctx.cwd, ctx.root]) {
       try {
-        const body = parseJsonc(readFileSync(path.join(dir, "package.json"), "utf8"))?.scripts?.[script];
+        const body = parseJsonc(readFileSync(path2.join(dir, "package.json"), "utf8"))?.scripts?.[script];
         if (body)
           return deeper(body, { powershell: false }).map((d) => ({ command: `${short} \u2192 ${d.command}`, why: d.why }));
       } catch {
@@ -487,8 +503,8 @@ function find(text, ctx) {
   return out.filter((d, i) => out.findIndex((x) => x.why === d.why && x.command === d.command) === i);
 }
 function dangers(command, opts) {
-  const root = path.resolve(opts.root);
-  return find(command, { root, cwd: path.resolve(opts.cwd ?? root), powershell: !!opts.powershell, remote: false, vars: /* @__PURE__ */ new Map(), saved: false, docs: [], depth: 0 });
+  const root = path2.resolve(opts.root);
+  return find(command, { root, cwd: path2.resolve(opts.cwd ?? root), powershell: !!opts.powershell, remote: false, vars: /* @__PURE__ */ new Map(), saved: false, docs: [], depth: 0 });
 }
 function toolDangers(tool, input) {
   const name = tool.split("__").at(-1);
@@ -503,10 +519,10 @@ function toolDangers(tool, input) {
   return [];
 }
 function guardAnswer(input, projectDir) {
-  const root = path.resolve(projectDir || input.cwd || process.cwd());
+  const root = path2.resolve(projectDir || input.cwd || process.cwd());
   let config;
   try {
-    config = parseJsonc(readFileSync(path.join(root, "notcooked.config.json"), "utf8"));
+    config = parseJsonc(readFileSync(path2.join(root, "notcooked.config.json"), "utf8"));
   } catch {
   }
   if (config?.guard === "off")

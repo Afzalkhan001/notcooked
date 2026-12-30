@@ -17,6 +17,7 @@ import {
   defaultAgent,
   describeHolder,
   pathsOverlap,
+  realPath,
   runGuard,
   type ChangeCheck,
   type Finding,
@@ -75,7 +76,7 @@ function targetFile(input: HookInput): string | undefined {
 
 /** A repo-relative path we coordinate on, or undefined for files outside the repo or in tool folders. */
 function coordinatedPath(claims: ClaimsStore, base: string, file: string): string | undefined {
-  const abs = path.resolve(base, file);
+  const abs = realPath(path.resolve(base, file));
   const rel = path.relative(claims.info.top, abs);
   if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return undefined;
   if (/^(\.git|\.notcooked)([\\/]|$)/.test(rel)) return undefined;
@@ -112,7 +113,7 @@ async function preToolUse(input: HookInput): Promise<void> {
   const r = await claimEverywhere(claims, openRemote(root), { agent, paths: [abs], reason: 'editing', auto: true, label: sessionLabel(input.session_id, claims) }, 1_500);
   if (r.claim) {
     // An agent must not switch off the guard that watches it without the user knowing.
-    if (path.resolve(root, 'notcooked.config.json') === abs && /"guard"/.test(`${writtenText(input)}${String(input.tool_input?.old_string ?? '')}${existsSync(abs) ? readFileSync(abs, 'utf8') : ''}`))
+    if (realPath(path.resolve(root, 'notcooked.config.json')) === abs && /"guard"/.test(`${writtenText(input)}${String(input.tool_input?.old_string ?? '')}${existsSync(abs) ? readFileSync(abs, 'utf8') : ''}`))
       out({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: 'NotCooked: this edits the file that holds the settings of the wipe guard, which asks you before a command deletes data. Check that it does not switch the guard off without your say.' } });
     return; // claimed or renewed: let the normal permission flow continue
   }
@@ -143,7 +144,7 @@ async function postToolUse(input: HookInput): Promise<void> {
   const claims = new ClaimsStore(root);
   const abs = coordinatedPath(claims, input.cwd ?? root, file);
   if (!abs) return;
-  const rel = path.relative(root, abs).split(path.sep).join('/');
+  const rel = path.relative(realPath(root), abs).split(path.sep).join('/');
   if (rel.startsWith('..')) return;
   const agent = claudeAgent(input.session_id);
   const check = await checkChange(root, { files: [rel], agent });

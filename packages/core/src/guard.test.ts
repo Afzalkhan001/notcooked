@@ -1,6 +1,6 @@
 // The guard only reads command text here. None of these commands is ever run.
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -114,6 +114,19 @@ describe('commands that lose files or work', () => {
     for (const c of ['git reset --hard HEAD', 'git checkout .', 'git clean -fd', 'rm -rf src']) expect(why(c, { dir: clean }), c).toBe('');
     expect(why('git stash && git reset --hard origin/main')).toBe('');
     expect(why('git push --force-with-lease')).toBe('');
+  });
+
+  it('recognises the project under another spelling of its path', () => {
+    const link = `${root}-link`;
+    symlinkSync(root, link, 'junction');
+    try {
+      expect(why(`rm -rf "${link}"`)).toBe('deletes this whole project');
+      if (process.platform !== 'win32') return;
+      const short = execFileSync('cmd', ['/d', '/c', `for %I in ("${root}") do @echo %~sI`], { encoding: 'utf8', windowsVerbatimArguments: true }).trim();
+      expect(why(`Remove-Item -Recurse -Force "${short}"`, { powershell: true })).toBe('deletes this whole project');
+    } finally {
+      rmSync(link, { recursive: false, force: true });
+    }
   });
 
   it('asks before deleting the project, the home folder, the disk or another folder', () => {

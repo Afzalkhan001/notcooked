@@ -60,6 +60,7 @@ export {
   type ClaimConflict,
   type ClaimsInfo,
 } from './claims.js';
+export { realPath } from './real-path.js';
 export { openProject, type Project } from './project.js';
 export { dangers, runGuard, type Danger } from './guard.js';
 export { initProject, isNotCookedProject, GITIGNORE_ENTRIES } from './init.js';

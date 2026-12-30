@@ -12,7 +12,7 @@ inputs:
     description: Fail at or above this severity (critical, high, medium, low or none). In pull requests only new findings count.
     default: high
   upload-sarif:
-    description: Send findings to GitHub code scanning. Needs `security-events: write`, and GitHub Code Security on private repositories.
+    description: 'Send findings to GitHub code scanning. Needs `security-events: write`, and GitHub Code Security on private repositories.'
     default: 'true'
   notcooked-url:
     description: Address of your NotCooked web app, to upload findings to its dashboard. Source files are never uploaded.

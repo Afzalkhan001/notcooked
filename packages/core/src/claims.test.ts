@@ -1,10 +1,11 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { checkChange } from './change.js';
 import { ClaimsStore, pathsOverlap } from './claims.js';
 import { openProject } from './project.js';
+import { realPath } from './real-path.js';
 import { cleanupProjects, makeProject } from './test-helpers.js';
 
 afterAll(cleanupProjects);
@@ -45,7 +46,7 @@ describe('ClaimsStore', () => {
     const root = makeProject({ 'lib/a.ts': '', 'lib/b.ts': '' });
     const s = new ClaimsStore(root);
     expect(s.info.git).toBe(false);
-    expect(s.info.file).toBe(path.join(root, '.notcooked', 'claims.json'));
+    expect(s.info.file).toBe(path.join(realPath(root), '.notcooked', 'claims.json'));
 
     const a = s.claim({ agent: 'A', paths: ['lib/'], reason: 'refactor lib' });
     expect(a.claim?.paths).toEqual(['lib/']);
@@ -148,6 +149,32 @@ for (let i = 0; i < 20; i++) s.claim({ agent: process.argv[3], paths: ['f' + pro
       expect(c[0]!.claim.branch).toBe('main');
     } finally {
       git(root, 'worktree', 'remove', '--force', other);
+    }
+  });
+});
+
+describe('other spellings of the same folder', () => {
+  it('works through a link and through a Windows short name', () => {
+    const root = gitProject({ 'lib/money.ts': 'export const x = 1;\n' });
+    const link = `${root}-link`;
+    symlinkSync(root, link, 'junction');
+    const spellings = [link];
+    if (process.platform === 'win32') spellings.push(execFileSync('cmd', ['/d', '/c', `for %I in ("${root}") do @echo %~sI`], { encoding: 'utf8', windowsVerbatimArguments: true }).trim());
+    try {
+      const main = new ClaimsStore(root);
+      main.claim({ agent: 'A', paths: ['lib/'], reason: 'prices' });
+      for (const s of spellings) {
+        const other = new ClaimsStore(s);
+        expect(other.info).toEqual(main.info);
+        expect(other.key('lib/money.ts')).toBe('lib/money.ts');
+        expect(other.key(path.join(s, 'lib/new/file.ts'))).toBe('lib/new/file.ts');
+        expect(main.key(path.join(s, 'lib/money.ts'))).toBe('lib/money.ts');
+        expect(other.projectPath('lib/money.ts')).toBe('lib/money.ts');
+        expect(other.conflicts('B', ['lib/money.ts'])).toHaveLength(1);
+        expect(() => other.key(path.join(s, '..', 'elsewhere.ts'))).toThrow('outside');
+      }
+    } finally {
+      rmSync(link, { recursive: false, force: true });
     }
   });
 });

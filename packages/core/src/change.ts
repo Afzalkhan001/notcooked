@@ -4,6 +4,7 @@ import { execFile } from 'node:child_process';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { ClaimsStore, describeHolder } from './claims.js';
+import { realPath } from './real-path.js';
 import { ProjectGraph } from './graph.js';
 import { scanProject, type ScanResult } from './scan.js';
 import { SEVERITY_ORDER, type Finding } from './types.js';
@@ -72,7 +73,7 @@ const BREAKAGE_RULES = new Set(['missing-export', 'missing-module']);
 /** `agent`: whose change this is; claims by anyone else are reported. Without it, every claim counts as someone else's. */
 export async function checkChange(root: string, opts: { files?: string[]; online?: boolean; agent?: string } = {}): Promise<ChangeCheck> {
   const changed: ChangedFiles = opts.files?.length
-    ? { files: opts.files.map((f) => toPosix(path.isAbsolute(f) ? path.relative(root, f) : f).replace(/^\.\//, '')), deleted: [], source: 'given' }
+    ? { files: opts.files.map((f) => toPosix(path.isAbsolute(f) ? path.relative(realPath(root), realPath(f)) : f).replace(/^\.\//, '')), deleted: [], source: 'given' }
     : await gitChangedFiles(root);
   const result = await scanProject(root, { online: opts.online });
   const graph = ProjectGraph.load(root);

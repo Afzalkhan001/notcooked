@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { isGlob, pathsOverlap } from './paths.js';
+import { realPath } from './real-path.js';
 import { NOTCOOKED_DIR } from './store.js';
 import { toPosix } from './util.js';
 
@@ -72,7 +73,7 @@ export class ClaimsStore {
   private readonly root: string;
 
   constructor(root: string) {
-    this.root = path.resolve(root);
+    this.root = realPath(root);
     // One git call (process start-up is slow on Windows, and hooks run on every edit).
     const [top, common, gitDir] = (git(this.root, ['rev-parse', '--show-toplevel', '--git-common-dir', '--git-dir']) ?? '').split(/\r?\n/);
     if (top && common && gitDir) {
@@ -82,10 +83,11 @@ export class ClaimsStore {
       } catch {
         /* detached or unreadable: no branch */
       }
+      const real = realPath(top);
       this.info = {
-        top: path.resolve(top),
-        file: path.join(path.resolve(this.root, common), 'notcooked', 'claims.json'),
-        worktree: path.resolve(top),
+        top: real,
+        file: path.join(realPath(path.resolve(this.root, common)), 'notcooked', 'claims.json'),
+        worktree: real,
         branch,
         git: true,
       };
@@ -99,7 +101,8 @@ export class ClaimsStore {
     const trailing = /[\\/]$/.test(p);
     const abs = path.resolve(this.root, p);
     let rel = toPosix(path.relative(this.info.top, abs));
-    if (rel.startsWith('..')) throw new Error(`Path is outside the repository: ${p}`);
+    if (rel.startsWith('..') || path.isAbsolute(rel)) rel = toPosix(path.relative(this.info.top, realPath(abs)));
+    if (rel.startsWith('..') || path.isAbsolute(rel)) throw new Error(`Path is outside the repository: ${p}`);
     if (rel === '') rel = '.';
     return trailing && !rel.endsWith('/') ? `${rel}/` : rel;
   }

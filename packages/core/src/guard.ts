@@ -5,6 +5,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { parseJsonc } from './util.js';
+import { realPath } from './real-path.js';
 
 export interface Danger {
   /** The part of the command that does it. */
@@ -156,10 +157,12 @@ function locate(ctx: Context, word: string): string | undefined {
   return path.resolve(ctx.cwd, p.replace(/[\\/]\*+(?:\.\*)?$/, path.sep).replace(/^\*+$/, '.') || '.');
 }
 
-const inside = (parent: string, child: string) => {
+const under = (parent: string, child: string) => {
   const rel = path.relative(parent, child);
   return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
 };
+/** Also when one of them is written as a link or a Windows short name. */
+const inside = (parent: string, child: string) => under(parent, child) || under(realPath(parent), realPath(child));
 
 /** What deleting this folder would take with it. */
 function removal(ctx: Context, word: string): string | undefined {

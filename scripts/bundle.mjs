@@ -1,5 +1,5 @@
 // Shared by the builds that ship NotCooked without node_modules: the VS Code extension and the Claude Code plugin.
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -47,6 +47,7 @@ export function copyWasm(dir) {
     ...['typescript', 'tsx', 'javascript', 'python'].map((l) => [path.join(packageDir('tree-sitter-wasms'), 'out', `tree-sitter-${l}.wasm`), `tree-sitter-${l}.wasm`]),
     [path.join(packageDir('libpg-query'), 'wasm', 'libpg-query.wasm'), 'libpg-query.wasm'],
   ];
-  for (const [from, to] of files) copyFileSync(from, path.join(dir, to));
+  // Not a file copy: that would keep the packages' “executable” flag on Linux, and the build would differ per system.
+  for (const [from, to] of files) writeFileSync(path.join(dir, to), readFileSync(from));
   return files.length;
 }

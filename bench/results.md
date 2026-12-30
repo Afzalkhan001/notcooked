@@ -89,33 +89,33 @@ Targets for v1: precision ≥ 0.9 and recall ≥ 0.8 per rule family.
 
 | App | Planted | Reported | Matched | Scan time |
 |---|---|---|---|---|
-| booking-next-supabase | 11 | 11 | 11 | 639 ms |
-| community-forum-supabase | 11 | 11 | 11 | 182 ms |
-| django-or-flask-clinic-ai | 16 | 16 | 16 | 231 ms |
-| django-rest-tutoring | 17 | 17 | 17 | 162 ms |
-| expo-firebase-delivery | 18 | 18 | 18 | 149 ms |
-| express-firebase-homerepair | 18 | 18 | 18 | 156 ms |
-| express-helpdesk | 12 | 12 | 12 | 142 ms |
-| express-mongo-events | 12 | 12 | 12 | 97 ms |
-| express-pg-api | 12 | 12 | 12 | 88 ms |
-| express-prisma-booking | 22 | 22 | 22 | 91 ms |
-| fastapi-ai-tutor | 13 | 13 | 13 | 111 ms |
-| fastapi-notes | 8 | 8 | 8 | 38 ms |
-| fastapi-shop | 12 | 11 | 11 | 96 ms |
-| fastapi-supabase-gym | 12 | 12 | 12 | 974 ms |
-| flask-clinic | 12 | 12 | 12 | 83 ms |
-| flask-reports | 13 | 13 | 13 | 89 ms |
-| next-content-studio | 12 | 12 | 12 | 90 ms |
-| next-drizzle-invoices | 11 | 11 | 11 | 110 ms |
-| next-pages-courses | 11 | 11 | 11 | 182 ms |
-| next-prisma-teams | 11 | 11 | 11 | 131 ms |
-| next-supabase-aistudio | 16 | 16 | 16 | 103 ms |
-| next-supabase-coach | 18 | 18 | 18 | 114 ms |
-| next-supabase-fitclub | 18 | 18 | 18 | 126 ms |
-| next-supabase-petcare | 12 | 12 | 12 | 111 ms |
-| next-supabase-shop | 16 | 16 | 16 | 51 ms |
-| react-firebase-marketplace | 16 | 16 | 16 | 71 ms |
-| vite-supabase-crm | 12 | 12 | 12 | 106 ms |
+| booking-next-supabase | 11 | 11 | 11 | 1406 ms |
+| community-forum-supabase | 11 | 11 | 11 | 387 ms |
+| django-or-flask-clinic-ai | 16 | 16 | 16 | 536 ms |
+| django-rest-tutoring | 17 | 17 | 17 | 428 ms |
+| expo-firebase-delivery | 18 | 18 | 18 | 398 ms |
+| express-firebase-homerepair | 18 | 18 | 18 | 372 ms |
+| express-helpdesk | 12 | 12 | 12 | 306 ms |
+| express-mongo-events | 12 | 12 | 12 | 259 ms |
+| express-pg-api | 12 | 12 | 12 | 272 ms |
+| express-prisma-booking | 22 | 22 | 22 | 206 ms |
+| fastapi-ai-tutor | 13 | 13 | 13 | 320 ms |
+| fastapi-notes | 8 | 8 | 8 | 51 ms |
+| fastapi-shop | 12 | 11 | 11 | 246 ms |
+| fastapi-supabase-gym | 12 | 12 | 12 | 275 ms |
+| flask-clinic | 12 | 12 | 12 | 303 ms |
+| flask-reports | 13 | 13 | 13 | 327 ms |
+| next-content-studio | 12 | 12 | 12 | 278 ms |
+| next-drizzle-invoices | 11 | 11 | 11 | 294 ms |
+| next-pages-courses | 11 | 11 | 11 | 427 ms |
+| next-prisma-teams | 11 | 11 | 11 | 257 ms |
+| next-supabase-aistudio | 16 | 16 | 16 | 267 ms |
+| next-supabase-coach | 18 | 18 | 18 | 310 ms |
+| next-supabase-fitclub | 18 | 18 | 18 | 411 ms |
+| next-supabase-petcare | 12 | 12 | 12 | 317 ms |
+| next-supabase-shop | 16 | 16 | 16 | 124 ms |
+| react-firebase-marketplace | 16 | 16 | 16 | 202 ms |
+| vite-supabase-crm | 12 | 12 | 12 | 308 ms |
 
 ## Misses and extra findings
 
