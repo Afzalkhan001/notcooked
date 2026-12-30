@@ -16,13 +16,15 @@ Then open http://localhost:4173.
 
 ## Publish it
 
+The site is at https://afzalkhan001.github.io/notcooked/. To publish a change, push it, then open Actions > Website on GitHub and choose Run workflow. It never runs by itself. The steps below are for setting it up somewhere else.
+
 1. Put the repository on GitHub.
 2. Fill in both values in `apps/site/site.config.json`:
    - `url`: where the site will live, such as `https://example.com` or `https://OWNER.github.io/notcooked`
    - `repository`: the GitHub owner and name, such as `OWNER/notcooked`. The install commands and links use it.
 3. Choose where it is hosted.
 
-**GitHub Pages:** in the repository, open Settings > Pages and set Source to "GitHub Actions". Then open Actions > Website and choose Run workflow. It never runs by itself. This workflow has not been run on GitHub yet.
+**GitHub Pages:** in the repository, open Settings > Pages and set Source to "GitHub Actions". Then open Actions > Website and choose Run workflow.
 
 **Any other host:** run `npm run release -w notcooked-site` and upload the contents of `apps/site/dist`. It is plain files with no server. Set `404.html` as the "not found" page.
 
