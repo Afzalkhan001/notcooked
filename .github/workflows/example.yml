@@ -1,0 +1,21 @@
+# Runs the example from the README as other repositories do: the released Action, by its tag.
+# Start it from the Actions tab after tagging a release, with the new tag filled in below.
+name: Released Action
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  notcooked:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: Afzalkhan001/notcooked@v0.1.0
