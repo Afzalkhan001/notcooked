@@ -33,6 +33,20 @@ const REPORTED = [
   ['Fake data shown as real', ['fake-success']],
 ];
 
+// What the MCP server gives an agent. build.mjs stops if the server's own list is different.
+export const TOOLS = [
+  ['get_context', 'Hands over just the code a task needs, within a token budget.'],
+  ['find_symbol', 'Says where a function already exists, before the agent writes it again.'],
+  ['check_change', 'Checks the files that changed, and the files that use them.'],
+  ['scan', 'Runs every rule on the whole project.'],
+  ['audit', 'Runs every rule, then lists the places that need a careful read.'],
+  ['design', 'Judges the architecture, and says what to change first.'],
+  ['record_decision', 'Writes down why something was decided, for the next session.'],
+  ['claim', 'Reserves files, so that two agents do not edit the same one.'],
+  ['release', 'Gives those files back.'],
+  ['list_claims', 'Shows which agent is working on what.'],
+];
+
 export const tally = (counts) => `<ul class="tally">${LEVELS.filter((l) => counts[l]).map((l) => `<li class="${l}"><b>${counts[l]}</b> ${l}</li>`).join('')}</ul>`;
 
 /** The shop's source for the picture, with the findings that share a line put together. */
@@ -181,6 +195,13 @@ ${compared.map((g) => `<div class="card gap" data-hot="${PART[g.id] ?? -1}"><p c
 <figure><figcaption>What the second session is told</figcaption><pre><code>${esc(denial)}</code></pre></figure>
 </div></section>
 
+<section class="sheet" id="mcp" data-ground="fog"><div class="in">
+<h2>An MCP server with ${TOOLS.length} tools</h2>
+<p class="lead">Your agent calls these by itself while it works. The Claude Code plugin sets the server up for you. Cursor and other agents that support MCP can <a href="#install">use the same server</a>.</p>
+<dl class="notyet">${TOOLS.map(([name, what]) => `<div><dt><code>${name}</code></dt><dd>${what}</dd></div>`).join('\n')}</dl>
+<p class="wide">In every agent the names start with <code>notcooked_</code>. The wipe guard and the checks after each edit are hooks, not MCP tools, so those two need Claude Code.</p>
+</div></section>
+
 <section class="scene sea" id="results" data-scene="sea" data-ground="ink"><div class="in">
 <h2>Our own report card</h2>
 <p class="lead">On code it has never seen, NotCooked misses about half of the problems its newest checks look for. These are the first runs, scored before we changed any rule.</p>
@@ -204,7 +225,21 @@ ${compared.map((g) => `<div class="card gap" data-hot="${PART[g.id] ?? -1}"><p c
 <section class="scene install" id="install" data-scene="mark" data-ground="fog"><div class="in">
 <h2>Get uncooked</h2><p class="lead">Free and open source. It needs Node 24 or newer, and reads TypeScript, JavaScript, Python and SQL.</p>
 <ul class="ways">
-<li><h3>Claude Code</h3><p>One install brings the tools, the edit checks, the wipe guard and three commands: <code>/notcooked:audit</code>, <code>/notcooked:design</code> and <code>/notcooked:setup</code>.</p>${command(`/plugin install notcooked --marketplace ${repo}`)}</li>
+<li><h3>Claude Code</h3><p>One install brings the <a href="#mcp">MCP server</a>, the edit checks, the wipe guard and three commands: <code>/notcooked:audit</code>, <code>/notcooked:design</code> and <code>/notcooked:setup</code>.</p>${command(`/plugin install notcooked --marketplace ${repo}`)}</li>
+<li><h3>Cursor and other agents</h3><p>Download NotCooked. There is nothing to build.</p>${command(`git clone ${github}`)}
+<p>Then add the MCP server, with your own two paths. This is the format of Cursor’s <code>.cursor/mcp.json</code>. Other agents need the same command and arguments.</p>${command(`{
+  "mcpServers": {
+    "notcooked": {
+      "command": "node",
+      "args": [
+        "/path/to/notcooked/plugins/notcooked/server/start.mjs",
+        "mcp",
+        "--dir",
+        "/path/to/my-app"
+      ]
+    }
+  }
+}`)}</li>
 <li><h3>Terminal</h3><p>Build it once, then point it at any project. Use <code>design</code> in place of <code>audit</code> to judge the architecture.</p>${command(`git clone ${github}\ncd ${repo.split('/')[1]}\nnpm install\nnpm run build:packages\nnpm run notcooked -- audit ../my-app`)}</li>
 <li><h3>GitHub Actions</h3><p>Fails a pull request only for problems that the pull request adds.</p>${command(`- uses: actions/checkout@v7\n  with: { fetch-depth: 0 }\n- uses: ${repo}@v0.1.0`)}</li>
 <li><h3>VS Code</h3><p>Findings in the Problems panel, and a view of which agent holds which file. Build the extension from the same folder.</p>${command('npm run package:vscode\ncode --install-extension apps/vscode/dist/notcooked.vsix')}</li>

@@ -109,9 +109,26 @@ That indexes the project, writes `.notcooked/brain.md`, and connects agents:
 
 - **`.claude/settings.local.json`** gets NotCooked's Claude Code hooks, and **`.git/hooks/pre-commit`** gets the commit check (see [Parallel agents](#parallel-agents)). Other hooks and settings are kept; an existing pre-commit hook or husky setup is never replaced (NotCooked prints the line to add instead).
 
-Use `notcooked init --no-agents` to skip the agent files and `--no-hooks` to skip the hooks. To add the server to another client by hand, run `node packages/mcp/dist/index.js --root <project>` over stdio (or `notcooked mcp -C <project>`).
+Use `notcooked init --no-agents` to skip the agent files and `--no-hooks` to skip the hooks. To add the MCP server to Cursor or another agent by hand, see [MCP server](#mcp-server).
 
 Until NotCooked is published to npm, `.mcp.json` and the hooks call NotCooked by its absolute path on this machine. That is why the hooks go in `settings.local.json` (git-ignored) rather than the shared `settings.json`.
+
+### MCP server
+
+The Claude Code plugin and `notcooked init` set the server up. Any other agent that supports MCP can start it from a download of this repository, with nothing to build. In Cursor, put this in `.cursor/mcp.json` with your own two paths; other agents need the same command and arguments:
+
+```json
+{
+  "mcpServers": {
+    "notcooked": {
+      "command": "node",
+      "args": ["/path/to/notcooked/plugins/notcooked/server/start.mjs", "mcp", "--dir", "/path/to/my-app"]
+    }
+  }
+}
+```
+
+The wipe guard and the checks after each edit are Claude Code hooks, so other agents do not get those two.
 
 ### MCP tools
 

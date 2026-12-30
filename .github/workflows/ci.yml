@@ -35,6 +35,29 @@ jobs:
       - run: npm test
       - run: node bench/run.mjs
 
+  # Installs the plugin from GitHub with the command in the README, on a computer that has never seen it.
+  install:
+    if: github.event_name == 'push'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    env:
+      REPOSITORY: ${{ github.repository }}
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - run: npm install -g @anthropic-ai/claude-code@2.1.358
+      - run: claude plugin install notcooked --marketplace "$REPOSITORY"
+      - run: claude mcp list | tee servers.txt
+      - run: grep -i 'notcooked.*connected' servers.txt
+
   notcooked:
     runs-on: ubuntu-latest
     timeout-minutes: 10

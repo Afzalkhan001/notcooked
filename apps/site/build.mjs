@@ -9,7 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ALL_RULES, ClaimsStore, REFERENCES_READ, assessDesign, describeHolder, scanProject, verdict } from '@notcooked/core';
 import { esc, mark } from './src/html.mjs';
-import { home } from './src/home.mjs';
+import { home, TOOLS } from './src/home.mjs';
 import { designPage, rulesPage } from './src/lists.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -139,6 +139,10 @@ const context = /NotCooked ([\d,]+); grep \+ read ([\d,]+)/.exec(contextResults)
 const mentioned = /Mentioned:\*\* (\d+)\/(\d+)/.exec(contextResults);
 if (!context || !mentioned) throw new Error('bench/context-results.md has changed its wording.');
 
+// The tools on the page have to be the ones the MCP server has.
+const served = [...readFileSync(path.join(here, '..', '..', 'packages', 'mcp', 'src', 'server.ts'), 'utf8').matchAll(/^\s*'notcooked_(\w+)',$/gm)].map((m) => m[1]);
+if ([...served].sort().join() !== TOOLS.map(([name]) => name).sort().join()) throw new Error(`TOOLS in src/home.mjs does not match the MCP server, which has: ${served.join(', ')}.`);
+
 const built = new Date();
 const body = home({
   repo, github, shop, gym, compared, verdict,
@@ -156,18 +160,20 @@ const body = home({
 
 // ---------- Pages ----------
 
-const NAV = [['index.html#guard', 'Wipe guard'], ['index.html#audit', 'Audit'], ['design.html', 'System design'], ['checks.html', 'All rules'], ['index.html#results', 'Results'], [github, 'GitHub']];
+const NAV = [['index.html#guard', 'Wipe guard'], ['index.html#audit', 'Audit'], ['design.html', 'System design'], ['checks.html', 'All rules'], ['index.html#mcp', 'MCP'], ['index.html#results', 'Results'], [github, 'GitHub']];
 const PAGES = [];
 function page(file, { title, description, body: content }) {
   PAGES.push(file);
   const address = file === 'index.html' ? `${site}/` : `${site}/${file}`;
+  // A host shows 404.html at any address, however deep, so its links have to start from the site's own address.
+  const lost = site && file === '404.html';
   const nav = NAV.map(([href, label]) => `<a href="${esc(href)}"${href === file ? ' aria-current="page"' : ''}>${label}</a>`).join('');
   const brand = `<a class="brand" href="index.html">${mark}NotCooked</a>`;
   writeFileSync(path.join(dist, file), `<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+${lost ? `<base href="${esc(site)}/">\n` : ''}<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)}</title>
 <meta name="description" content="${esc(description)}">
 <meta name="theme-color" content="#0a0e17">
@@ -185,7 +191,7 @@ ${site ? `<link rel="canonical" href="${esc(address)}">\n<meta property="og:url"
 ${file === 'index.html' ? '<link rel="modulepreload" href="shaders.js">\n<script>if (window.WebGL2RenderingContext) document.documentElement.classList.add("live")</script>\n' : ''}<link rel="stylesheet" href="style.css">
 </head>
 <body>
-<a class="skip" href="#main">Skip to the content</a>
+<a class="skip" href="${lost ? file : ''}#main">Skip to the content</a>
 <header class="bar"><div class="in">${brand}
 <nav aria-label="Main">${nav}</nav>
 <details class="menu"><summary>Menu</summary><nav aria-label="Menu">${nav}</nav></details>
