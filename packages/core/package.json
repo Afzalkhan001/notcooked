@@ -1,6 +1,6 @@
 {
   "name": "@notcooked/core",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "NotCooked core engine: indexer, project graph and rule packs.",
   "license": "MIT",
   "type": "module",

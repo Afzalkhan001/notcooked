@@ -1,7 +1,7 @@
 {
   "name": "notcooked-site",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "The public NotCooked website. Static files, built from NotCooked's own rules and results.",
   "license": "MIT",
   "type": "module",
@@ -11,7 +11,7 @@
     "preview": "node serve.mjs"
   },
   "dependencies": {
-    "@notcooked/core": "0.1.0"
+    "@notcooked/core": "0.1.1"
   },
   "devDependencies": {
     "@fontsource-variable/archivo": "^5.2.0"

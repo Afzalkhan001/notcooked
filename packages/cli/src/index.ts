@@ -60,7 +60,7 @@ import {
 import { setupAgents } from './agents.js';
 import { installClaudeHooks, installGitHook, pluginEntry, runHook } from './hooks.js';
 
-const VERSION = '0.1.0';
+const VERSION = '0.1.1';
 const program = new Command();
 
 program.name('notcooked').description('Keep AI-coded projects fast, in sync and safe.').version(VERSION);

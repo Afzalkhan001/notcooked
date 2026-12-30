@@ -4,7 +4,7 @@ Keep AI-coded projects fast, in sync and safe. NotCooked indexes a project into 
 
 It is made of a command line, an MCP server for coding agents, Claude Code hooks, a VS Code extension, a GitHub Action, a web app for teams and a [website](apps/site).
 
-**Status:** version 0.1.0, not yet published to npm, the VS Code Marketplace or a public repository. What is left is in [docs/launch.md](docs/launch.md).
+**Status:** version 0.1.1. Not yet published to npm or the VS Code Marketplace. What is left is in [docs/launch.md](docs/launch.md).
 
 ## Try it
 
@@ -205,7 +205,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with: { fetch-depth: 0 }
-      - uses: Afzalkhan001/notcooked@v0.1.0
+      - uses: Afzalkhan001/notcooked@v0.1.1
 ```
 
 In a pull request it fails only for problems the pull request adds, annotates the lines, and writes a summary. Findings also go to GitHub code scanning as SARIF. `fail-on`, `path` and `upload-sarif` change that. With `notcooked-url` and `notcooked-token`, pushes also upload findings to the web app. CI runs the Action on this repository after every push.

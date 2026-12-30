@@ -246,7 +246,7 @@ ${compared.map((g) => `<div class="card gap" data-hot="${PART[g.id] ?? -1}"><p c
   }
 }`)}</li>
 <li><h3>Terminal</h3><p>Build it once, then point it at any project. Use <code>design</code> in place of <code>audit</code> to judge the architecture.</p>${command(`git clone ${github}\ncd ${repo.split('/')[1]}\nnpm install\nnpm run build:packages\nnpm run notcooked -- audit ../my-app`)}</li>
-<li><h3>GitHub Actions</h3><p>Fails a pull request only for problems that the pull request adds.</p>${command(`- uses: actions/checkout@v7\n  with: { fetch-depth: 0 }\n- uses: ${repo}@v0.1.0`)}</li>
+<li><h3>GitHub Actions</h3><p>Fails a pull request only for problems that the pull request adds.</p>${command(`- uses: actions/checkout@v7\n  with: { fetch-depth: 0 }\n- uses: ${repo}@v0.1.1`)}</li>
 <li><h3>VS Code</h3><p>Findings in the Problems panel, and a view of which agent holds which file. Build the extension from the same folder.</p>${command('npm run package:vscode\ncode --install-extension apps/vscode/dist/notcooked.vsix')}</li>
 </ul></div></section>
 

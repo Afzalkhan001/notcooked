@@ -1,6 +1,11 @@
 # Changelog
 
-## 0.1.0 (not released)
+## 0.1.1
+
+- Imports of files that a build creates, such as `dist/` and generated clients, are no longer reported as missing. In 0.1.0 this failed the GitHub Action in projects that had not been built.
+- The install steps work in every Claude Code from 2.1.139.
+
+## 0.1.0
 
 First version.
 

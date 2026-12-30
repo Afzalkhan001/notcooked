@@ -1,6 +1,6 @@
 {
   "name": "@notcooked/mcp",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "NotCooked MCP server: project context, symbol search, change checks and decisions for AI coding agents.",
   "license": "MIT",
   "type": "module",
@@ -22,7 +22,7 @@
     "!dist/test-helpers.*"
   ],
   "dependencies": {
-    "@notcooked/core": "0.1.0",
+    "@notcooked/core": "0.1.1",
     "@modelcontextprotocol/server": "^2.5.0",
     "zod": "^4.2.0"
   },

@@ -12,7 +12,7 @@ const SARIF_LEVEL: Record<Severity, 'error' | 'warning' | 'note'> = {
 const SECURITY_SCORE: Record<Severity, string> = { critical: '9.5', high: '7.5', medium: '5.0', low: '2.0' };
 
 /** `prefix`: the project's folder inside the repository, because code scanning wants paths from the repository top. */
-export function toSarif(result: ScanResult, toolVersion = '0.1.0', prefix = ''): object {
+export function toSarif(result: ScanResult, toolVersion = '0.1.1', prefix = ''): object {
   return {
     $schema: 'https://json.schemastore.org/sarif-2.1.0.json',
     version: '2.1.0',
