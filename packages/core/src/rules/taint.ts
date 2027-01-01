@@ -17,7 +17,7 @@ interface Param {
   type: string;
 }
 
-interface Assign {
+export interface Assign {
   names: string[];
   destructured: boolean;
   rhs: string;
@@ -50,10 +50,12 @@ const CODE = new Set(['ts', 'tsx', 'js', 'py']);
 const esc = (s: string) => s.replace(/[$.*+?^{}()|[\]\\]/g, '\\$&');
 
 const JS_SOURCE =
-  /(?<![.\w$])(?:_?req|_?request|ctx\.req|c\.req|context\.req|ctx\.request)\s*!?\??\.\s*(?:query|body|params|headers|cookies|files?|url|originalUrl|nextUrl|json|text|formData|param|header)\b(?:\s*\??\.\s*[\w$]+|\s*\[[^\][]*\])*|(?<![\w$])(?:[\w$]+\s*\.\s*)*searchParams\s*\??\.\s*(?!set\b|append\b|delete\b|toString\b|size\b|sort\b)[\w$]+|(?<![.\w$])formData\s*\.\s*get(?:All)?\b/g;
+  /(?<![.\w$])(?:_?req|_?request|ctx\.req|c\.req|context\.req|ctx\.request)\s*!?\??\.\s*(?:query|body|params|headers|cookies|files?|url|originalUrl|nextUrl|json|text|formData|param|header)\b(?:\s*\??\.\s*[\w$]+|\s*\[[^\][]*\])*|(?<![\w$])(?:[\w$]+\s*\.\s*)*searchParams\s*\??\.\s*(?!set\b|append\b|delete\b|toString\b|size\b|sort\b)[\w$]+|(?<![.\w$])formData\s*\.\s*get(?:All)?\b|(?<![.\w$])event\s*\??\.\s*(?:queryStringParameters|multiValueQueryStringParameters|pathParameters|rawQueryString|body)\b(?:\s*!?\??\.\s*[\w$]+|\s*\[[^\][]*\])*/g;
 /** Firebase callable functions. */
 const CALLABLE = /(?<![.\w$])request\s*!?\??\.\s*data\b(?:\s*\??\.\s*[\w$]+|\s*\[[^\][]*\])*/;
 const PY_SOURCE = /(?<![.\w])(?:flask\.)?request\s*\.\s*(?:args|form|values|json|get_json|files|data|get_data|GET|POST|FILES|query_params|path_params|cookies|headers|body)\b(?:\s*\.\s*\w+|\s*\[[^\][]*\])*/g;
+/** AWS Lambda in Python: `event['body']`, `event.get('queryStringParameters')`. */
+const PY_EVENT = /(?<![.\w])event\s*(?:\[\s*|\.\s*get\s*\(\s*)['"](?:queryStringParameters|multiValueQueryStringParameters|pathParameters|rawQueryString|body)['"]\s*(?:,[^()]*)?[\])]/g;
 
 /** Calls whose result still holds what was passed in. */
 const PASSES =
@@ -132,7 +134,8 @@ function parseAssigns(text: string, lang: 'js' | 'py'): Assign[] {
     for (const m of text.matchAll(/([A-Za-z_]\w*)\s*\.\s*(?:append|extend|insert|add)\s*\(/g)) add(m[1]!, insideParens(text, m.index + m[0].length - 1), m.index, true);
     return out;
   }
-  for (const m of text.matchAll(/(?<![.\w$])([A-Za-z_$][\w$]*|\{[^{}()]*\}|\[[^[\]=()]*\])\s*(?::\s*[\w$<>[\]|&,. '"{}:;]{1,120}?)?\s*(\+?=)(?![=>])\s*/g)) add(m[1]!, readExpr(text, m.index + m[0].length, lang), m.index, m[2] === '+=');
+  // Not `?token=${token}` inside a text.
+  for (const m of text.matchAll(/(?<![.\w$?&])([A-Za-z_$][\w$]*|\{[^{}()]*\}|\[[^[\]=()]*\])\s*(?::\s*[\w$<>[\]|&,. '"{}:;]{1,120}?)?\s*(\+?=)(?![=>])\s*/g)) add(m[1]!, readExpr(text, m.index + m[0].length, lang), m.index, m[2] === '+=');
   for (const m of text.matchAll(/\bfor\s*(?:await\s*)?\(\s*(?:const|let|var)\s+([\w$]+|[{[][^\]}]*[\]}])\s+(?:of|in)\s+/g)) add(m[1]!, readExpr(text, m.index + m[0].length, lang), m.index);
   for (const m of text.matchAll(/([A-Za-z_$][\w$]*)\s*\.\s*(?:push|unshift)\s*\(/g)) add(m[1]!, insideParens(text, m.index + m[0].length - 1), m.index, true);
   // Object.entries(body).map(([key, value]) => …)
@@ -189,6 +192,14 @@ export class Flow {
     let t = this.masked.get(rel);
     if (t === undefined) this.masked.set(rel, (t = isPage(rel) ? maskComments(inlineScripts(this.graph.read(rel)), 'js') : maskComments(this.graph.read(rel), this.graph.files.get(rel)?.lang ?? 'js')));
     return t;
+  }
+
+  private readonly split = new Map<string, string[]>();
+  /** Lines of the file, with comments blanked. */
+  linesOf(rel: string): string[] {
+    let l = this.split.get(rel);
+    if (!l) this.split.set(rel, (l = this.text(rel).split('\n')));
+    return l;
   }
 
   /** Line in the file of an offset into the unit's text. */
@@ -283,7 +294,7 @@ export class Flow {
   reads(u: Unit): boolean {
     const source = u.lang === 'py' ? PY_SOURCE : JS_SOURCE;
     source.lastIndex = 0;
-    const found = source.test(u.text) || (u.route?.framework === 'firebase-fn' && CALLABLE.test(u.text));
+    const found = source.test(u.text) || (u.lang === 'py' && u.text.search(PY_EVENT) >= 0) || (u.route?.framework === 'firebase-fn' && CALLABLE.test(u.text));
     source.lastIndex = 0;
     return found;
   }
@@ -460,7 +471,7 @@ export class Flow {
     const copy = /^(?:Object\.assign\(\s*\{\s*\}\s*,|dict\(|structuredClone\()\s*([\w$.]+(?:\(\))?)\s*\)$/.exec(bare);
     if (copy && (WHOLE.test(copy[1]!) || u.tainted.get(copy[1]!) === 'whole')) return 'whole';
 
-    let s = withoutStrings(raw, u.lang);
+    let s = withoutStrings(u.lang === 'py' ? raw.replace(PY_EVENT, 'request.args') : raw, u.lang);
     if (u.lang === 'js') {
       const ternary = /^([\s\S]*?[^?\s])\s*(?<!\?)\?(?![?.])\s*([\s\S]*)$/.exec(s);
       if (ternary && /:/.test(ternary[2]!)) {
@@ -651,4 +662,4 @@ function operandAt(e: string, from: number): string {
 
 const SAFE_TYPE = /^(?:number|boolean|bigint|int|float|bool|UUID|uuid\.UUID|date|datetime|Decimal|Literal\[|Optional\[(?:int|float|bool|UUID|date|datetime)\]|(?:int|float|bool|UUID|date|datetime)\s*\||Annotated\[\s*(?:int|float|bool|UUID|date|datetime)\b)/;
 const WHOLE =
-  /^(?:_?req|_?request|ctx\.request|ctx\.req|c\.req)!?\??\.(?:body|query|json\(\)|json|get_json\([^)]*\)|form|args|form\.to_dict\([^)]*\)|args\.to_dict\([^)]*\))$|^Object\.fromEntries\([^()]*(?:\([^()]*\))?[^()]*\)$|^(?:dict|JSON\.parse)\(\s*(?:await\s+)?(?:_?req|_?request)\.(?:form|args|json|text\(\)|body)\s*\)$/;
+  /^(?:_?req|_?request|ctx\.request|ctx\.req|c\.req)!?\??\.(?:body|query|json\(\)|json|get_json\([^)]*\)|form|args|form\.to_dict\([^)]*\)|args\.to_dict\([^)]*\))$|^Object\.fromEntries\([^()]*(?:\([^()]*\))?[^()]*\)$|^(?:dict|JSON\.parse)\(\s*(?:await\s+)?(?:_?req|_?request)\.(?:form|args|json|text\(\)|body)\s*\)$|^JSON\.parse\(\s*event\.body!?(?:\s*(?:\?\?|\|\|)\s*['"`][^'"`]*['"`])?\s*\)$|^json\.loads\(\s*event(?:\[['"]body['"]\]|\.get\(\s*['"]body['"][^()]*\))\s*\)$/;

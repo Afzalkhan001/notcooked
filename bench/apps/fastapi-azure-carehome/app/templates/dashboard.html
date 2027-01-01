@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}Today{% endblock %}
+{% block content %}
+<h1>Today at {{ home.name }}</h1>
+
+<div class="columns">
+  <section class="card">
+    <h2>Residents</h2>
+    <table>
+      <thead><tr><th>Room</th><th>Name</th><th>Diet</th></tr></thead>
+      <tbody>
+        {% for resident in residents %}
+        <tr>
+          <td>{{ resident.room }}</td>
+          <td>{{ resident.full_name }}</td>
+          <td>{{ resident.diet or "No notes" }}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="3">No residents yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+
+  <section class="card">
+    <h2>Messages from families</h2>
+    {% for notice in notices %}
+    <article class="notice">
+      <h3>{{ notice.author }} <small>{{ notice.created_at.strftime("%d %b %H:%M") }}</small></h3>
+      <div class="notice-text">{{ notice.body | replace("\n", "<br>") | safe }}</div>
+      <form method="post" action="/staff/notices/{{ notice.id }}/done">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button type="submit">Done</button>
+      </form>
+    </article>
+    {% else %}
+    <p>No open messages.</p>
+    {% endfor %}
+  </section>
+
+  <section class="card">
+    <h2>Recent incidents</h2>
+    <ul>
+      {% for incident in incidents %}
+      <li><strong>{{ incident.happened_on }}</strong> level {{ incident.severity }}: {{ incident.summary }}</li>
+      {% else %}
+      <li>None recorded.</li>
+      {% endfor %}
+    </ul>
+    <h2>Policies</h2>
+    <ul>
+      {% for policy in policies %}
+      <li><a href="/staff/policies/{{ policy.slug }}">{{ policy.title }}</a></li>
+      {% endfor %}
+    </ul>
+  </section>
+</div>
+{% endblock %}

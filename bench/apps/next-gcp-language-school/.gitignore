@@ -1,0 +1,16 @@
+node_modules/
+.next/
+next-env.d.ts
+*.tsbuildinfo
+
+.env
+.env.*
+!.env.example
+gha-creds-*.json
+
+functions/certificates/dist/
+
+infra/.build/
+.terraform/
+*.tfstate
+*.tfstate.*

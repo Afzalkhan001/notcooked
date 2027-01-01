@@ -1,0 +1,58 @@
+:root {
+  --ink: #1f2430;
+  --paper: #f7f5f0;
+  --accent: #8a2f3c;
+}
+
+body {
+  margin: 0 auto;
+  max-width: 64rem;
+  padding: 1rem;
+  color: var(--ink);
+  background: var(--paper);
+  font: 1.1rem/1.5 system-ui, sans-serif;
+}
+
+header {
+  display: flex;
+  gap: 1rem;
+  align-items: baseline;
+}
+
+main {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr));
+  gap: 2rem;
+}
+
+main[hidden] {
+  display: none;
+}
+
+label {
+  display: block;
+  margin-bottom: 0.75rem;
+}
+
+input,
+select {
+  display: block;
+  width: 100%;
+  padding: 0.6rem;
+  font: inherit;
+  box-sizing: border-box;
+}
+
+button {
+  padding: 0.6rem 1.2rem;
+  border: 0;
+  color: #fff;
+  background: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+#message {
+  min-height: 1.5rem;
+  font-weight: 600;
+}

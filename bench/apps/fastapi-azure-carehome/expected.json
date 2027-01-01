@@ -1,0 +1,150 @@
+{
+  "description": "Care home administration with a FastAPI app, a Jinja staff area, a family portal, Azure Functions, Bicep, Kubernetes manifests and GitHub Actions.",
+  "findings": [
+    {
+      "rule": "data-wipe",
+      "file": ".github/workflows/deploy.yml",
+      "line": 47
+    },
+    {
+      "rule": "ci-untrusted",
+      "file": ".github/workflows/preview.yml",
+      "line": 23
+    },
+    {
+      "rule": "secret-in-image",
+      "file": "Dockerfile",
+      "line": 21
+    },
+    {
+      "rule": "known-login",
+      "file": "app/config.py",
+      "line": 19
+    },
+    {
+      "rule": "trusted-caller",
+      "file": "app/deps.py",
+      "line": 48
+    },
+    {
+      "rule": "project-served",
+      "file": "app/main.py",
+      "line": 41
+    },
+    {
+      "rule": "error-leak",
+      "file": "app/main.py",
+      "line": 61
+    },
+    {
+      "rule": "frozen-default",
+      "file": "app/models.py",
+      "line": 161
+    },
+    {
+      "rule": "code-in-answer",
+      "file": "app/routers/auth.py",
+      "line": 62
+    },
+    {
+      "rule": "crossed-visitors",
+      "file": "app/routers/family.py",
+      "line": 58
+    },
+    {
+      "rule": "path-traversal",
+      "file": "app/routers/incidents.py",
+      "line": 106
+    },
+    {
+      "rule": "code-in-answer",
+      "file": "app/routers/residents.py",
+      "line": 148
+    },
+    {
+      "rule": "frozen-default",
+      "file": "app/services/accounts.py",
+      "line": 59
+    },
+    {
+      "rule": "ssrf",
+      "file": "app/services/fetch.py",
+      "line": 24
+    },
+    {
+      "rule": "double-spend",
+      "file": "app/services/pocket_money.py",
+      "line": 20
+    },
+    {
+      "rule": "sql-injection",
+      "file": "app/services/reports.py",
+      "line": 23
+    },
+    {
+      "rule": "crossed-visitors",
+      "file": "app/staff_area/context.py",
+      "line": 25
+    },
+    {
+      "rule": "xss",
+      "file": "app/templates/dashboard.html",
+      "line": 30
+    },
+    {
+      "rule": "browser-only-admin",
+      "file": "app/templates/manage.html",
+      "line": 31
+    },
+    {
+      "rule": "self-trigger-loop",
+      "file": "functions/function_app.py",
+      "line": 34
+    },
+    {
+      "rule": "auth-missing",
+      "file": "functions/function_app.py",
+      "line": 49
+    },
+    {
+      "rule": "open-port",
+      "file": "infra/main.bicep",
+      "line": 88
+    },
+    {
+      "rule": "hardcoded-secret",
+      "file": "infra/modules/functions.bicep",
+      "line": 52
+    },
+    {
+      "rule": "cloud-admin",
+      "file": "infra/modules/platform-access.bicep",
+      "line": 10
+    },
+    {
+      "rule": "public-bucket",
+      "file": "infra/modules/storage.bicep",
+      "line": 7
+    },
+    {
+      "rule": "host-access",
+      "file": "k8s/cluster.yaml",
+      "line": 18
+    },
+    {
+      "rule": "host-access",
+      "file": "k8s/cluster.yaml",
+      "line": 79
+    },
+    {
+      "rule": "open-port",
+      "file": "k8s/data-services.yaml",
+      "line": 34
+    },
+    {
+      "rule": "data-wipe",
+      "file": "scripts/database.sh",
+      "line": 34
+    }
+  ]
+}

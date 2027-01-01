@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Dispatch · Parcelway</title>
+    <link rel="stylesheet" href="style.css" />
+    <script src="dispatch.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <h1>Dispatch</h1>
+
+      <form id="sign-in" class="narrow" hidden>
+        <label>Email <input name="email" type="email" required autocomplete="username" /></label>
+        <label>Password <input name="password" type="password" required autocomplete="current-password" /></label>
+        <button>Sign in</button>
+      </form>
+
+      <section id="board" hidden>
+        <p id="counts"></p>
+        <table>
+          <thead>
+            <tr><th>Parcel</th><th>Recipient</th><th>Postcode</th><th>Courier</th></tr>
+          </thead>
+          <tbody id="waiting"></tbody>
+        </table>
+      </section>
+
+      <p id="message" role="status"></p>
+    </main>
+  </body>
+</html>

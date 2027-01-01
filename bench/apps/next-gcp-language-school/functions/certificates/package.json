@@ -1,0 +1,23 @@
+{
+  "name": "tidewater-certificates",
+  "version": "0.4.0",
+  "private": true,
+  "main": "dist/index.js",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc",
+    "gcp-build": "tsc",
+    "start": "functions-framework --target=renderCertificate"
+  },
+  "dependencies": {
+    "@google-cloud/functions-framework": "4.0.0",
+    "@google-cloud/storage": "7.17.3",
+    "pdf-lib": "1.17.1"
+  },
+  "devDependencies": {
+    "@types/node": "22.19.1",
+    "typescript": "5.9.3"
+  }
+}

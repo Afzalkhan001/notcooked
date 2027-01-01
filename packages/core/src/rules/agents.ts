@@ -2,6 +2,7 @@
 import { lineAt } from '../code.js';
 import type { Finding } from '../types.js';
 import { isBundle, parseJsonc } from '../util.js';
+import { pipelineStrangers } from './pipelines.js';
 import { finding, type Rule } from './rule.js';
 
 // ---------------------------------------------------------------------------
@@ -154,6 +155,7 @@ export const ciUntrusted: Rule = {
         if (m) out.push(finding(this, rel, lineAt(text, m.index), 'This workflow runs on pull requests from anyone, with your secrets, and checks out their code. Installing or testing it hands them the secrets.', 'Use `pull_request` instead of `pull_request_target` for anything that builds or tests the code. Keep `pull_request_target` for labels and comments, without checking out the pull request.'));
       }
     }
+    out.push(...pipelineStrangers(this, graph));
     return out;
   },
 };

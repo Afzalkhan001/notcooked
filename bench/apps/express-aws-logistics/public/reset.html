@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>New password · Parcelway</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <main class="narrow">
+      <h1>Choose a new password</h1>
+      <form id="reset">
+        <label>New password <input name="password" type="password" minlength="10" required autocomplete="new-password" /></label>
+        <button>Save</button>
+      </form>
+      <p id="message" role="status"></p>
+    </main>
+    <script>
+      const form = document.getElementById('reset');
+      form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const token = new URLSearchParams(location.search).get('token');
+        const response = await fetch('/api/auth/reset', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ token, password: new FormData(form).get('password') }),
+        });
+        const data = await response.json();
+        document.getElementById('message').textContent = data.message ?? data.error;
+      });
+    </script>
+  </body>
+</html>

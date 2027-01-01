@@ -26,6 +26,23 @@ const LOCK = JSON.stringify({
 });
 
 describe('notcooked audit', () => {
+  it('finds cloud keys that were removed later, but not examples', async () => {
+    // Put together here, so that no scanner takes this file for a leak.
+    const key = (n: number) => 'aB3xY7'.repeat(20).slice(0, n);
+    const azure = `AccountKey=${key(86)}==`;
+    const files = { 'a.json': azure, 'b.json': `SharedAccessKey=${key(43)}=`, 'c.json': `GOCSPX-${key(28)}`, 'd.json': `AccountKey=${'x'.repeat(86)}==`, 'e.json': `AccountKey=Eby8vdM02xNOcqFl${key(70)}==` };
+    const root = makeProject({ 'package.json': EXPRESS, ...Object.fromEntries(Object.entries(files).map(([f, v]) => [f, JSON.stringify({ value: v })])) });
+    git(root, 'init', '-q');
+    git(root, 'add', '-A');
+    git(root, 'commit', '-qm', 'first');
+    for (const f of Object.keys(files)) writeFileSync(path.join(root, f), '{}');
+    git(root, 'add', '-A');
+    git(root, 'commit', '-qm', 'second');
+    const a = await auditProject(root);
+    expect(a.scan.findings.filter((f) => f.rule === 'secret-in-history').map((f) => f.file).sort()).toEqual(['a.json', 'b.json', 'c.json']);
+    expect(JSON.stringify(a)).not.toContain(key(43));
+  });
+
   it('finds a key that was committed and removed later, and not one that is still there', async () => {
     const root = makeProject({ 'package.json': EXPRESS, 'src/a.js': `const key = '${FAKE_AWS_KEY}';\nconst other = '${FAKE_AWS_KEY_2}';\n`, '.env': 'SERVICE_TOKEN=q8Zr2LmX0pTn5VbK\n' });
     git(root, 'init', '-q');

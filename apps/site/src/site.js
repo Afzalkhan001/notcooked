@@ -21,6 +21,34 @@ for (const cmd of document.querySelectorAll('.cmd')) {
   cmd.append(button);
 }
 
+// Panels that share one place, with a tab for each. Without this file they stand under each other.
+for (const box of document.querySelectorAll('.tabbed')) {
+  const panels = [...box.children];
+  const show = (n, focus) => {
+    panels.forEach((p, i) => p.classList.toggle('on', i === n));
+    tabs.forEach((t, i) => { t.setAttribute('aria-selected', String(i === n)); t.tabIndex = i === n ? 0 : -1; });
+    if (focus) tabs[n].focus();
+  };
+  const tabs = panels.map((panel, i) => {
+    const tab = el('button', { type: 'button', id: `${panel.id}-tab`, textContent: panel.dataset.tab, role: 'tab' });
+    tab.setAttribute('aria-controls', panel.id);
+    panel.setAttribute('role', 'tabpanel');
+    panel.setAttribute('aria-labelledby', tab.id);
+    tab.addEventListener('click', () => show(i));
+    return tab;
+  });
+  const list = el('div', { className: 'tabs', role: 'tablist', ariaLabel: box.dataset.name }, ...tabs);
+  list.addEventListener('keydown', (e) => {
+    const to = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+    if (!to) return;
+    e.preventDefault();
+    show((tabs.indexOf(document.activeElement) + to + tabs.length) % tabs.length, true);
+  });
+  box.before(list);
+  box.classList.add('ready');
+  show(0);
+}
+
 // A link that copies something further down the page. Without this file it goes there instead.
 for (const link of document.querySelectorAll('[data-copy]')) {
   const label = link.textContent;

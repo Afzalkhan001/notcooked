@@ -1,0 +1,20 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "environmentName": {
+      "value": "prod"
+    },
+    "deployPrincipalId": {
+      "value": "3c1f6a52-7d0e-4b8a-9f27-5e64d1b0c9a3"
+    },
+    "postgresAdminPassword": {
+      "reference": {
+        "keyVault": {
+          "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/larkfield-shared/providers/Microsoft.KeyVault/vaults/larkfield-prod-kv"
+        },
+        "secretName": "postgres-admin-password"
+      }
+    }
+  }
+}

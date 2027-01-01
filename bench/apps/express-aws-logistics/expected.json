@@ -1,0 +1,150 @@
+{
+  "description": "A parcel and courier platform: an Express and TypeScript API with Postgres and S3, server-rendered admin pages, two Lambda functions, Terraform for AWS, Docker and GitHub Actions.",
+  "findings": [
+    {
+      "rule": "ci-untrusted",
+      "file": ".github/workflows/build-size.yml",
+      "line": 17
+    },
+    {
+      "rule": "data-wipe",
+      "file": ".github/workflows/deploy.yml",
+      "line": 56
+    },
+    {
+      "rule": "ci-untrusted",
+      "file": ".github/workflows/triage.yml",
+      "line": 20
+    },
+    {
+      "rule": "secret-in-image",
+      "file": "Dockerfile",
+      "line": 20
+    },
+    {
+      "rule": "hardcoded-secret",
+      "file": "docker-compose.prod.yml",
+      "line": 28
+    },
+    {
+      "rule": "open-port",
+      "file": "docker-compose.prod.yml",
+      "line": 39
+    },
+    {
+      "rule": "host-access",
+      "file": "docker-compose.prod.yml",
+      "line": 44
+    },
+    {
+      "rule": "cloud-admin",
+      "file": "infra/iam.tf",
+      "line": 90
+    },
+    {
+      "rule": "open-trust",
+      "file": "infra/iam.tf",
+      "line": 121
+    },
+    {
+      "rule": "open-trust",
+      "file": "infra/messaging.tf",
+      "line": 21
+    },
+    {
+      "rule": "open-port",
+      "file": "infra/network.tf",
+      "line": 133
+    },
+    {
+      "rule": "public-bucket",
+      "file": "infra/s3.tf",
+      "line": 70
+    },
+    {
+      "rule": "self-trigger-loop",
+      "file": "lambdas/proof-thumbnails/index.mjs",
+      "line": 21
+    },
+    {
+      "rule": "browser-only-admin",
+      "file": "public/dispatch.js",
+      "line": 65
+    },
+    {
+      "rule": "data-wipe",
+      "file": "scripts/backup-db.sh",
+      "line": 15
+    },
+    {
+      "rule": "xss",
+      "file": "src/admin/pages.ts",
+      "line": 82
+    },
+    {
+      "rule": "project-served",
+      "file": "src/app.ts",
+      "line": 44
+    },
+    {
+      "rule": "crossed-visitors",
+      "file": "src/routes/account.ts",
+      "line": 33
+    },
+    {
+      "rule": "trusted-caller",
+      "file": "src/routes/account.ts",
+      "line": 68
+    },
+    {
+      "rule": "code-in-answer",
+      "file": "src/routes/auth.ts",
+      "line": 55
+    },
+    {
+      "rule": "auth-missing",
+      "file": "src/routes/depots.ts",
+      "line": 41
+    },
+    {
+      "rule": "path-traversal",
+      "file": "src/routes/documents.ts",
+      "line": 25
+    },
+    {
+      "rule": "trusted-caller",
+      "file": "src/routes/partner.ts",
+      "line": 12
+    },
+    {
+      "rule": "ssrf",
+      "file": "src/services/companies.ts",
+      "line": 59
+    },
+    {
+      "rule": "known-login",
+      "file": "src/services/couriers.ts",
+      "line": 54
+    },
+    {
+      "rule": "frozen-default",
+      "file": "src/services/parcels.ts",
+      "line": 70
+    },
+    {
+      "rule": "sql-injection",
+      "file": "src/services/reports.ts",
+      "line": 49
+    },
+    {
+      "rule": "double-spend",
+      "file": "src/services/vouchers.ts",
+      "line": 29
+    },
+    {
+      "rule": "double-spend",
+      "file": "src/services/wallet.ts",
+      "line": 58
+    }
+  ]
+}

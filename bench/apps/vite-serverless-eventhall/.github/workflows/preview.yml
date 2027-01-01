@@ -1,0 +1,41 @@
+name: Preview
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+  id-token: write
+  pull-requests: write
+
+jobs:
+  preview:
+    if: github.event.issue.pull_request && startsWith(github.event.comment.body, '/preview')
+    runs-on: ubuntu-latest
+    env:
+      NUMBER: ${{ github.event.issue.number }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/pull/${{ github.event.issue.number }}/head
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::111122223333:role/marlowe-deploy
+          aws-region: eu-west-1
+
+      - run: npm install --no-audit --no-fund
+      - run: npm run build --workspace web -- --base "/pr-$NUMBER/"
+        env:
+          VITE_API_URL: ${{ vars.PREVIEW_API_URL }}
+          VITE_COGNITO_POOL_ID: ${{ vars.PREVIEW_COGNITO_POOL_ID }}
+          VITE_COGNITO_CLIENT_ID: ${{ vars.PREVIEW_COGNITO_CLIENT_ID }}
+
+      - run: aws s3 cp web/dist "s3://marlowe-previews/pr-$NUMBER/" --recursive
+      - run: gh pr comment "$NUMBER" --repo "$GITHUB_REPOSITORY" --body "Preview, https://previews.marlowehalls.example/pr-$NUMBER/"
+        env:
+          GH_TOKEN: ${{ github.token }}

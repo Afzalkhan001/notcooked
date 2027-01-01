@@ -1,0 +1,150 @@
+{
+  "description": "Website, serverless API and box-office till of three event halls that sell tickets and gift vouchers, with React and Vite, AWS Lambda, CDK and an Express server.",
+  "findings": [
+    {
+      "rule": "ci-untrusted",
+      "file": ".github/workflows/preview.yml",
+      "line": 21
+    },
+    {
+      "rule": "open-trust",
+      "file": "api/resources/messaging.yml",
+      "line": 25
+    },
+    {
+      "rule": "public-bucket",
+      "file": "api/resources/storage.yml",
+      "line": 60
+    },
+    {
+      "rule": "path-traversal",
+      "file": "api/src/handlers/documents.ts",
+      "line": 61
+    },
+    {
+      "rule": "auth-missing",
+      "file": "api/src/handlers/eventStatus.ts",
+      "line": 12
+    },
+    {
+      "rule": "auth-missing",
+      "file": "api/src/handlers/guestList.ts",
+      "line": 6
+    },
+    {
+      "rule": "ssrf",
+      "file": "api/src/handlers/mailer.ts",
+      "line": 26
+    },
+    {
+      "rule": "crossed-visitors",
+      "file": "api/src/handlers/orders.ts",
+      "line": 40
+    },
+    {
+      "rule": "self-trigger-loop",
+      "file": "api/src/handlers/posters.ts",
+      "line": 28
+    },
+    {
+      "rule": "auth-missing",
+      "file": "api/src/handlers/loyalty.ts",
+      "line": 16
+    },
+    {
+      "rule": "known-login",
+      "file": "api/src/services/lookups.ts",
+      "line": 10
+    },
+    {
+      "rule": "double-spend",
+      "file": "api/src/services/vouchers.ts",
+      "line": 100
+    },
+    {
+      "rule": "hardcoded-secret",
+      "file": "boxoffice/ecosystem.config.cjs",
+      "line": 18
+    },
+    {
+      "rule": "project-served",
+      "file": "boxoffice/nginx/boxoffice.conf",
+      "line": 20
+    },
+    {
+      "rule": "hardcoded-secret",
+      "file": "boxoffice/src/config.js",
+      "line": 16
+    },
+    {
+      "rule": "frozen-default",
+      "file": "boxoffice/src/lib/schemas.js",
+      "line": 44
+    },
+    {
+      "rule": "sql-injection",
+      "file": "boxoffice/src/routes/sales.js",
+      "line": 31
+    },
+    {
+      "rule": "code-in-answer",
+      "file": "boxoffice/src/routes/session.js",
+      "line": 32
+    },
+    {
+      "rule": "double-spend",
+      "file": "boxoffice/src/services/sales.js",
+      "line": 39
+    },
+    {
+      "rule": "data-wipe",
+      "file": "infra/lib/boxoffice-stack.ts",
+      "line": 73
+    },
+    {
+      "rule": "open-port",
+      "file": "infra/lib/boxoffice-stack.ts",
+      "line": 81
+    },
+    {
+      "rule": "cloud-admin",
+      "file": "infra/lib/boxoffice-stack.ts",
+      "line": 90
+    },
+    {
+      "rule": "open-trust",
+      "file": "infra/lib/boxoffice-stack.ts",
+      "line": 144
+    },
+    {
+      "rule": "data-wipe",
+      "file": "scripts/backup-boxoffice.sh",
+      "line": 13
+    },
+    {
+      "rule": "hardcoded-secret",
+      "file": "scripts/deploy-boxoffice.sh",
+      "line": 8
+    },
+    {
+      "rule": "browser-only-admin",
+      "file": "web/src/components/AdminGate.tsx",
+      "line": 8
+    },
+    {
+      "rule": "xss",
+      "file": "web/src/components/ReviewList.tsx",
+      "line": 50
+    },
+    {
+      "rule": "browser-login",
+      "file": "web/src/pages/DoorPage.tsx",
+      "line": 35
+    },
+    {
+      "rule": "public-secret",
+      "file": "web/vite.config.ts",
+      "line": 16
+    }
+  ]
+}

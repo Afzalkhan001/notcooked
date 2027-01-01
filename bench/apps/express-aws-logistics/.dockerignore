@@ -1,0 +1,11 @@
+node_modules
+dist
+coverage
+.git
+.github
+.env
+infra
+lambdas
+deploy
+*.dump
+*.log

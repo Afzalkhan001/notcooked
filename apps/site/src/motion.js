@@ -1,6 +1,7 @@
-// The moving picture behind the home page. Every point is one character of the sample shop's real source. The same points
-// form a drum of code (five wheels that turn as NotCooked reads them), then rings, a system, a wall of blocks, a sea and
-// the NotCooked mark, as the page scrolls. Without WebGL the page is a normal page. With reduced motion each scene is one still picture.
+// The moving picture behind a page. Every point is one character of the sample shop's real source. On the home page the same
+// points form a drum of code (five wheels that turn as NotCooked reads them), a database with a seat belt, a sea and the
+// NotCooked mark, as the page scrolls. Other pages show rings, a system or two lanes. Without WebGL the page is a normal page.
+// With reduced motion each scene is one still picture.
 import { VERTEX, FRAGMENT, LINE_VERTEX, LINE_FRAGMENT } from './shaders.js';
 
 const root = document.documentElement;
@@ -13,7 +14,6 @@ const ease = (t) => t * t * (3 - 2 * t);
 const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
 
 // How a point is coloured in one formation. From GROUP up, the point belongs to a part that can be picked out.
-const HIDDEN = -1;
 const PLAIN = 0;
 const ACCENT = 1;
 const FADING = 2;
@@ -64,7 +64,9 @@ function readShop() {
   });
   return { lines, total, per, radius, spot, rest };
 }
-function buildFormations(shop, blocks) {
+
+/** The points, and where they stand in each of the named scenes. */
+function buildFormations(shop, names) {
   // Every character is there twice: it makes the code on the drum crisp, and gives the other shapes enough points.
   const chars = shop.lines.flatMap((l) => l.pieces.flatMap((piece, k) => [...piece].flatMap((ch, j) => (ch === ' ' ? [] : [0, 1].map(() => ({ ch, l, at: l.at + k, j }))))));
   const n = chars.length;
@@ -95,20 +97,15 @@ function buildFormations(shop, blocks) {
   const RINGS = [0.42, 0.62, 0.82, 1.02, 1.24, 1.46];
   const around = RINGS.reduce((a, b) => a + b);
   const NODES = { visitors: [-2.05, 0, 0], api: [0, 0, 0], tables: [1.75, -0.8, 0], stripe: [1.75, 0.85, 0], messages: [-0.55, 1.3, 0] };
-  const kept = blocks[0];
-  const all = blocks[1];
-  const across = 34;
-  const down = Math.ceil(all / across);
 
-  return {
-    n, chars, seeds, NODES,
-    drum: make((i) => {
+  const shapes = {
+    drum: () => make((i) => {
       const { l, at, j } = chars[i];
       const { wheel, angle } = shop.spot(at);
       return { p: [wheelX(wheel) + (j - (ACROSS - 1) / 2) * 0.6 * UNIT, angle, shop.radius], q: [at / shop.total, 0, 0], move: WHEEL - wheel, tone: l.finding ? SEVERITY[l.finding.severity] : PLAIN };
     }),
     // One ring for each method. The four that are past their date have gaps and keep losing pieces.
-    rings: make((i) => {
+    rings: () => make((i) => {
       let k = place[i] * around;
       let ring = 0;
       while (ring < 5 && k > RINGS[ring]) k -= RINGS[ring++];
@@ -121,7 +118,7 @@ function buildFormations(shop, blocks) {
       return { p, move: past ? -0.02 : -0.12 - (5 - ring) * 0.05, tone: GROUP + ring };
     }),
     // The sample booking app: who calls what.
-    system: make((i) => {
+    system: () => make((i) => {
       const k = place[i];
       const flow = (from, to, group, arc) => ({ p: near(NODES[from], 0.14), q: near(NODES[to], 0.14), move: 0.12 + random() * 0.16, arc, tone: GROUP + group });
       if (k < 0.08) return { p: ball(NODES.visitors, 0.24), tone: GROUP };
@@ -139,29 +136,17 @@ function buildFormations(shop, blocks) {
       if (k < 0.95) return { p: ball(NODES.messages, 0.2), tone: GROUP + 7 };
       return flow('api', 'messages', 8, 0.05);
     }),
-    // One block is about a thousand tokens. NotCooked's share is lit.
-    wall: make((i) => {
-      const b = i % all;
-      const p = near([((b % across) - (across - 1) / 2) * 0.17, ((down - 1) / 2 - Math.floor(b / across)) * 0.17, 0], 0.115);
-      return { p, tone: PLAIN };
-    }),
-    kept: make((i) => {
-      const b = i % all;
-      if (b < kept) return { p: near([((b % 8) - 3.5) * 0.27, (2 - Math.floor(b / 8)) * 0.27, 0], 0.18), tone: ACCENT };
-      const a = random() * TAU;
-      return { p: [Math.cos(a) * (3 + random() * 5), Math.sin(a) * (2 + random() * 4), 2 + random() * 5], tone: HIDDEN };
-    }),
     // Two sessions head for one file. The second is turned away.
-    lanes: make((i) => {
+    lanes: () => make((i) => {
       const k = place[i];
       if (k < 0.34) return { p: near([0, 0, 0], 0.01).map((v, j) => v + (random() - 0.5) * [0.72, 1, 0.12][j]), tone: ACCENT };
       const y = (random() - 0.5) * 0.5;
       if (k < 0.68) return { p: [-3.6, y * 2.4, (random() - 0.5) * 0.8], q: [-0.36, y, 0], move: 0.1 + random() * 0.16, tone: PLAIN };
       return { p: [0.62 + random() * 0.1, y, 0], q: [3.6, y * 5, (random() - 0.5) * 1.6], move: 0.1 + random() * 0.16, tone: FADING };
     }),
-    sea: make((i) => ({ p: [(random() - 0.5) * 11, 0, (random() - 0.5) * 8], move: WAVE })),
+    sea: () => make((i) => ({ p: [(random() - 0.5) * 11, 0, (random() - 0.5) * 8], move: WAVE })),
     // The NotCooked mark: a pan from above, which is also a magnifying glass, with a whole egg in it.
-    mark: make((i) => {
+    mark: () => make((i) => {
       const k = place[i];
       const a = random() * TAU;
       if (k < 0.46) {
@@ -179,7 +164,7 @@ function buildFormations(shop, blocks) {
       return { p: [Math.cos(a) * r - 0.2, y * 0.77 + 0.24, Math.sin(a) * r], tone: PLAIN };
     }),
     // A database with a seat belt across it.
-    guard: make((i) => {
+    guard: () => make((i) => {
       const k = place[i];
       if (k < 0.3) {
         const a = (random() - 0.5) * 3.3;
@@ -204,6 +189,7 @@ function buildFormations(shop, blocks) {
       }
     }),
   };
+  return { n, chars, seeds, NODES, shapes: Object.fromEntries(names.map((name) => [name, shapes[name]()])) };
 }
 
 // Where the camera stands in each scene, on a wide screen. x and y move the picture; far is how far back it stands.
@@ -213,10 +199,8 @@ const CAMERAS = {
   guard: { yaw: -0.32, pitch: 0.26, far: 7.4, x: 0.46, y: 0 },
   rings: { yaw: -0.5, pitch: 0.18, far: 6.6, x: 0.46, y: 0.06 },
   system: { yaw: -0.18, pitch: 0.1, far: 10, x: 0.47, y: 0.04 },
-  wall: { yaw: -0.4, pitch: 0.06, far: 11.6, x: 0.43, y: -0.02 },
-  kept: { yaw: 0.22, pitch: 0.04, far: 6.6, x: 0.46, y: 0 },
-  lanes: { yaw: 0, pitch: 0.16, far: 8.4, x: 0, y: 0.42 },
-  sea: { yaw: 0.3, pitch: 0.3, far: 5.4, x: 0, y: -0.3 },
+  lanes: { yaw: 0, pitch: 0.16, far: 8.4, x: 0, y: -0.42 },
+  sea: { yaw: 0.3, pitch: 0.3, far: 5.4, x: 0, y: -0.52 },
   mark: { yaw: -0.36, pitch: 0.06, far: 8.8, x: 0.48, y: 0 },
 };
 
@@ -270,7 +254,9 @@ const READ_END = 8.2;
 async function start(gl) {
   await document.fonts.load('700 74px "Martian Mono"').catch(() => {});
   const shop = readShop();
-  const form = buildFormations(shop, canvas.dataset.blocks.split(',').map(Number));
+  const scenes = [...document.querySelectorAll('[data-scene]')].map((el) => ({ el, name: el.dataset.scene, ground: GROUNDS[el.dataset.ground] }));
+  // The close look at a finding is the drum again, from nearer by.
+  const form = buildFormations(shop, [...new Set(scenes.map((s) => (s.name === 'breach' ? 'drum' : s.name)))]);
   const points = program(gl, VERTEX, FRAGMENT);
   const lines = program(gl, LINE_VERTEX, LINE_FRAGMENT);
   drawAtlas(gl);
@@ -281,7 +267,7 @@ async function start(gl) {
     gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
     return b;
   };
-  const buffers = Object.fromEntries(Object.keys(CAMERAS).filter((k) => form[k]).map((k) => [k, buffer(form[k])]));
+  const buffers = Object.fromEntries(Object.entries(form.shapes).map(([k, shape]) => [k, buffer(shape)]));
   buffers.breach = buffers.drum;
   const glyphs = buffer(Float32Array.from({ length: form.n * 2 }, (_, i) => (i % 2 ? form.seeds[i >> 1] : clamp(form.chars[i >> 1].ch.charCodeAt(0) - 32, 0, 94))));
 
@@ -304,7 +290,8 @@ async function start(gl) {
 
   // ---------- The page ----------
 
-  const scenes = [...document.querySelectorAll('[data-scene]')].map((el) => ({ el, name: el.dataset.scene, ground: GROUNDS[el.dataset.ground] }));
+  const sections = [...document.querySelectorAll('main > section')];
+  const bar = document.querySelector('.bar');
   const stages = [...document.querySelectorAll('.steps')].map((el) => ({ el, cards: [...el.querySelectorAll('.card')] }));
   const labels = [...document.querySelectorAll('.label')];
   const aimBox = document.querySelector('.aim');
@@ -341,7 +328,7 @@ async function start(gl) {
     if (name === 'breach') Object.assign(c, breach());
     if (name === 'drum') return Object.assign(c, fitDrum(narrow));
     c.far *= Math.max(1, (narrow ? 1.12 : 1.5) / aspect) ** (name === 'breach' ? 0.4 : 1);
-    if (narrow) Object.assign(c, { x: name === 'breach' ? 0 : c.x * 0.1, y: { sea: -0.5, lanes: 0.68 }[name] ?? 0.46 });
+    if (narrow) Object.assign(c, { x: name === 'breach' ? 0 : c.x * 0.1, y: { sea: -0.5, lanes: -0.3 }[name] ?? 0.46 });
     return c;
   }
   /** Fits the drum between the readout and the headline, whatever the size of the window. */
@@ -354,9 +341,7 @@ async function start(gl) {
   }
   /** Looks straight at the line of the finding that is open. */
   function breach() {
-    const cases = stages.find((s) => s.el.dataset.scene === 'breach')?.cards.filter((c) => c.dataset.file) ?? [];
-    // The closing card has no finding of its own, so the picture stays on the last one.
-    const card = (now.card = cases.find((c) => c.classList.contains('on')) ?? now.card ?? cases[0]);
+    const card = document.querySelector('.case.on') ?? document.querySelector('.case');
     const line = shop.lines.find((l) => l.file === card?.dataset.file && String(l.line) === card?.dataset.line);
     if (!line) return {};
     const { wheel, angle } = shop.spot(line.at + (line.pieces.length - 1) / 2);
@@ -403,7 +388,9 @@ async function start(gl) {
     last = ms;
     begun ||= ms;
     if (!still) now.time += dt;
-    const follow = (rate) => (still ? 1 : 1 - Math.exp(-dt * rate));
+    // Solid sections hide the picture. It waits there, and is in place at once when the next scene comes up.
+    const seen = share || scenes.some(({ el }) => { const b = el.getBoundingClientRect(); return b.bottom > 0 && b.top < height; });
+    const follow = (rate) => (still || !seen ? 1 : 1 - Math.exp(-dt * rate));
 
     // How far down the story the page is: 2.5 is half way from the third scene to the fourth.
     const goal = scenes.slice(1).reduce((s, { el }) => s + clamp((height * 0.92 - el.getBoundingClientRect().top) / (height * 0.72)), 0);
@@ -417,6 +404,10 @@ async function start(gl) {
     if (ground !== main.el.dataset.ground) root.dataset.ground = ground = main.el.dataset.ground;
     for (const key of ['fg', 'accent']) now[key] = now[key].map((v, c) => mix(v, rgb(main.ground[key])[c], follow(9)));
     stages.forEach(step);
+    // The header takes the colours of the section under it.
+    const under = sections.findLast((el) => el.getBoundingClientRect().top <= 40) ?? sections[0];
+    if (bar) bar.dataset.ground = under && !under.dataset.scene ? under.dataset.ground : ground;
+    if (!seen) return void (now.aim = null);
 
     const a = camera(from.name);
     const b = camera(to.name);
@@ -436,7 +427,7 @@ async function start(gl) {
     const shift = [now.aim.x, now.aim.y + leaving];
 
     const since = still ? 99 : (ms - begun) / 1000;
-    const read = clamp((since - READ_START) / (READ_END - READ_START));
+    const read = scenes[0].name === 'drum' ? clamp((since - READ_START) / (READ_END - READ_START)) : 1;
     const scan = read < 1 && since > READ_START ? read : -1;
     const open = breach();
     const focusOn = (from.name === 'breach' ? 1 - amount : 0) + (to.name === 'breach' && to !== from ? amount : 0);
@@ -539,7 +530,8 @@ async function start(gl) {
   addEventListener('resize', settle);
   addEventListener('scroll', redraw, { passive: true });
   addEventListener('pointermove', (e) => (mouse = [(e.clientX / width) * 2 - 1, (e.clientY / height) * 2 - 1]), { passive: true });
-  document.addEventListener('visibilitychange', redraw);
+  // A paused picture still follows the finding that is chosen.
+  for (const event of ['visibilitychange', 'click', 'keyup']) document.addEventListener(event, redraw);
   reduced.addEventListener('change', redraw);
   canvas.addEventListener('webglcontextlost', () => root.classList.remove('live'));
   const pause = document.querySelector('.pause');

@@ -50,6 +50,8 @@ A page can count for several problems. The most reported problems are about work
 - **An agent that ignores rules.** NotCooked stops some of the worst results, such as a wiped database. It cannot make an agent obey.
 - **Bugs in the agent tools.** At least 120 pages were about those.
 
+A second round of reading, about break-ins and cloud accidents, is in [research-attacks.md](research-attacks.md).
+
 ## How it was done, and its limits
 
 - Pages came from public search interfaces and public web pages, dated October 2023 to December 2026. Of the 2,003 unique pages, the 1,240 that looked most relevant were read.

@@ -22,7 +22,7 @@ export interface Gates {
 }
 
 /** `req.user = …`, `req.authUser = …` */
-const SETS_CALLER = /\breq\w*\s*\.\s*\w*(?:user|auth|account|member|session|principal|viewer|identity)\w*\s*=(?!=)/i;
+const SETS_CALLER = /\breq\w*\s*\.\s*\w*(?:user|auth|account|member|session|principal|viewer|identity|customer|client|vendor|employee|staff|admin|tenant)\w*\s*=(?!=)/i;
 const TURNS_AWAY = /\b40[13]\b|\bunauthorized\b|\bforbidden\b|redirect\s*\(/i;
 const MIDDLEWARE = /(?:\b(?:const|let|var)\s+([\w$]+)\s*=\s*(?:async\s*)?(?:function\s*[\w$]*\s*)?|\b(?:async\s+)?function\s+([\w$]+)\s*)\(\s*_?req\w*\s*,\s*_?res\w*\s*,\s*_?next\w*\s*\)\s*(?:=>\s*)?\{/g;
 /** Names of lists that say which paths skip the gate. */
@@ -116,7 +116,7 @@ function find(graph: ProjectGraph): Gates {
             const brace = m[0].includes('function') ? text.indexOf('{', from) : -1;
             const value = brace >= 0 ? text.slice(from, closing(text, brace) + 1) : readExpr(text, from, 'js');
             all++;
-            if (signal.test(value) || checks.has(name) || (/\breq\b/.test(value) && TURNS_AWAY.test(value) && SETS_OR_READS_CALLER.test(value))) good++;
+            if (signal.test(value) || checks.has(name) || (/\breq\b/.test(value) && TURNS_AWAY.test(value) && (SETS_CALLER.test(value) || SETS_OR_READS_CALLER.test(value)))) good++;
           }
         }
         guards.set(key, (known = all > 0 && good === all));

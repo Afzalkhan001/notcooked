@@ -1,0 +1,80 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: worker
+  namespace: larkfield
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: larkfield-worker
+subjects:
+  - kind: ServiceAccount
+    name: worker
+    namespace: larkfield
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-admin
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: release
+  namespace: larkfield
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: release
+  namespace: larkfield
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "list", "watch", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: release
+  namespace: larkfield
+subjects:
+  - kind: ServiceAccount
+    name: release
+    namespace: larkfield
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: release
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: image-tidy
+  namespace: larkfield
+spec:
+  selector:
+    matchLabels: { app: image-tidy }
+  template:
+    metadata:
+      labels: { app: image-tidy }
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: crictl
+          image: larkfieldacr.azurecr.io/tools/crictl:1.31
+          command: ["/bin/sh", "-c", "while true; do crictl rmi --prune; sleep 86400; done"]
+          env:
+            - name: CONTAINER_RUNTIME_ENDPOINT
+              value: unix:///run/containerd/containerd.sock
+          volumeMounts:
+            - name: runtime
+              mountPath: /run/containerd/containerd.sock
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { memory: 64Mi }
+      volumes:
+        - name: runtime
+          hostPath:
+            path: /run/containerd/containerd.sock
+            type: Socket

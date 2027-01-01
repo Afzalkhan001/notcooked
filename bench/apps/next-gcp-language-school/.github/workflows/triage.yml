@@ -1,0 +1,27 @@
+name: Triage
+
+on:
+  pull_request_target:
+    types: [opened, edited]
+
+permissions:
+  pull-requests: write
+
+jobs:
+  label:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Label by title
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: ${{ github.event.pull_request.title }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          case "$TITLE" in
+            infra:*) LABEL=infrastructure ;;
+            lessons:*) LABEL=lessons ;;
+            fix:*) LABEL=bug ;;
+            *) LABEL=needs-sorting ;;
+          esac
+          gh pr edit "$NUMBER" --repo "$GITHUB_REPOSITORY" --add-label "$LABEL"

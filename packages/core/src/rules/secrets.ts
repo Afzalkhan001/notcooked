@@ -3,6 +3,9 @@ import path from 'node:path';
 import type { ProjectGraph } from '../graph.js';
 import type { Finding } from '../types.js';
 import { entropy, isPage, isTestPath } from '../util.js';
+import { cloudSecrets } from './cloudsecrets.js';
+import { agentFileSecrets } from './known.js';
+import { bundledSecrets } from './served.js';
 import { finding, type Rule } from './rule.js';
 
 interface SecretPattern {
@@ -135,6 +138,7 @@ export const hardcodedSecret: Rule = {
         );
       }
     }
+    out.push(...cloudSecrets(this, graph), ...agentFileSecrets(this, graph));
     return out;
   },
 };
@@ -181,6 +185,7 @@ export const publicSecret: Rule = {
         else if (scanTextForSecrets(d.value).some((h) => !h.generic)) report(rel, d.line, d.name, 'holds a secret value.');
       }
     }
+    out.push(...bundledSecrets(this, graph));
     return out;
   },
 };

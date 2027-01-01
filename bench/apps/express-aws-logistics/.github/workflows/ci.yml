@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  title:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the title
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          if ! printf '%s' "$TITLE" | grep -Eq '^(Add|Change|Fix|Remove|Update) '; then
+            echo "Start the title with Add, Change, Fix, Remove or Update"
+            exit 1
+          fi
+
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: parcelway_test
+          POSTGRES_USER: parcelway
+          POSTGRES_PASSWORD: parcelway
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U parcelway"
+          --health-interval 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://parcelway:parcelway@localhost:5432/parcelway_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm install --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm test
+      - name: Run the migrations twice
+        run: |
+          npm run db:migrate -- --fresh
+          npm run db:migrate

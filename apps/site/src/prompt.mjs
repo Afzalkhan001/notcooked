@@ -1,10 +1,12 @@
 // The text people paste into their AI agent to have it install NotCooked for all their projects.
 // It says what gets installed and what to leave alone, so both the person and the agent can check it first.
-export const installPrompt = (repo, tools) => `Install NotCooked on this computer, for all my projects. It is a free, open-source checker for AI-written code: https://github.com/${repo}
+export const installPrompt = (repo) => `Install NotCooked on this computer, for all my projects. It is a free, open-source checker for AI-written code: https://github.com/${repo}
 
-What to install:
-- The NotCooked MCP server, with ${tools} tools such as a security audit, a system design review and context for a task. It runs on this computer and needs no account or API key.
-- In Claude Code, the NotCooked plugin. It brings the same server, the commands /notcooked:audit, /notcooked:design and /notcooked:setup, checks after each edit, and a guard that asks me before a command wipes data.
+What it does for me:
+- A security audit of a whole project, and a review of its system design.
+- Hands you just the code a task needs, and finds functions that already exist.
+- In Claude Code only: checks after each edit, and a guard that looks for commands that wipe data and asks me first.
+It runs on this computer and needs no account or API key.
 
 Step 1. Check what it needs.
 Run "node --version" and "git --version". Node must be 24 or newer. If either is missing or too old, stop and ask me before installing or updating it.

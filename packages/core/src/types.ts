@@ -79,7 +79,7 @@ export type SqlEvent =
   | { type: 'drop-view'; schema: string; name: string; line: number }
   | { type: 'trigger'; schema: string; table: string; fn: string; onUpdate: boolean; line: number }
   /** `columns` is set when an update is granted for named columns only. `names` holds "*" for every table in the schema. */
-  | { type: 'grant'; schema: string; names: string[]; grant: boolean; privileges: string[]; columns: string[]; roles: string[]; line: number }
+  | { type: 'grant'; schema: string; names: string[]; grant: boolean; privileges: string[]; columns: string[]; readColumns?: string[]; roles: string[]; line: number }
   | { type: 'rls'; schema: string; name: string; action: 'enable' | 'disable' | 'force'; line: number }
   | { type: 'drop-table'; schema: string; name: string; line: number }
   | {
@@ -91,6 +91,8 @@ export type SqlEvent =
       roles: string[];
       usingTrue: boolean;
       checkTrue: boolean;
+      /** `as restrictive`: it narrows the other policies and opens nothing. */
+      restrictive?: boolean;
       /** Passes for everyone with an account: `auth.role() = 'authenticated'`, `auth.uid() is not null`. */
       loginOnly?: boolean;
       /** Columns the conditions look at. */

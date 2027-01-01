@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}{{ policy.title }}{% endblock %}
+{% block content %}
+<article class="card">
+  <h1>{{ policy.title }}</h1>
+  <div class="policy-text">{{ body_html | safe }}</div>
+</article>
+
+<section id="policy-editor" class="card" hidden>
+  <h2>Change this policy</h2>
+  <form method="post" action="/staff/policies/{{ policy.slug }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Text (Markdown)
+      <textarea name="body_markdown" rows="18" minlength="10" required>{{ policy.body_markdown }}</textarea>
+    </label>
+    <button type="submit">Save</button>
+  </form>
+</section>
+{% endblock %}

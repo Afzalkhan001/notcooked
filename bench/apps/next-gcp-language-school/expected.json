@@ -1,0 +1,150 @@
+{
+  "description": "A language school with lessons, bookings, credits, homework and certificates on Next.js and Prisma, with a Cloud Function, Terraform for Google Cloud and GitHub Actions.",
+  "findings": [
+    {
+      "rule": "data-wipe",
+      "file": ".github/workflows/deploy.yml",
+      "line": 50
+    },
+    {
+      "rule": "ci-untrusted",
+      "file": ".github/workflows/preview.yml",
+      "line": 27
+    },
+    {
+      "rule": "secret-in-image",
+      "file": "Dockerfile",
+      "line": 20
+    },
+    {
+      "rule": "auth-missing",
+      "file": "functions/certificates/src/index.ts",
+      "line": 20
+    },
+    {
+      "rule": "self-trigger-loop",
+      "file": "functions/certificates/src/index.ts",
+      "line": 39
+    },
+    {
+      "rule": "hardcoded-secret",
+      "file": "infra/database.tf",
+      "line": 58
+    },
+    {
+      "rule": "open-trust",
+      "file": "infra/events.tf",
+      "line": 17
+    },
+    {
+      "rule": "cloud-admin",
+      "file": "infra/iam.tf",
+      "line": 38
+    },
+    {
+      "rule": "open-trust",
+      "file": "infra/iam.tf",
+      "line": 69
+    },
+    {
+      "rule": "open-port",
+      "file": "infra/network.tf",
+      "line": 54
+    },
+    {
+      "rule": "public-bucket",
+      "file": "infra/storage.tf",
+      "line": 58
+    },
+    {
+      "rule": "open-port",
+      "file": "infra/variables.tf",
+      "line": 35
+    },
+    {
+      "rule": "public-secret",
+      "file": "next.config.ts",
+      "line": 15
+    },
+    {
+      "rule": "exploited-package",
+      "file": "package.json",
+      "line": 24
+    },
+    {
+      "rule": "auth-missing",
+      "file": "src/app/admin/page.tsx",
+      "line": 22
+    },
+    {
+      "rule": "auth-missing",
+      "file": "src/app/api/attendance/route.ts",
+      "line": 7
+    },
+    {
+      "rule": "code-in-answer",
+      "file": "src/services/password-reset.ts",
+      "line": 15
+    },
+    {
+      "rule": "path-traversal",
+      "file": "src/app/api/files/route.ts",
+      "line": 15
+    },
+    {
+      "rule": "crossed-visitors",
+      "file": "src/app/api/me/schedule/route.ts",
+      "line": 41
+    },
+    {
+      "rule": "trusted-caller",
+      "file": "src/app/api/reports/export/route.ts",
+      "line": 14
+    },
+    {
+      "rule": "xss",
+      "file": "src/app/lessons/[id]/page.tsx",
+      "line": 88
+    },
+    {
+      "rule": "browser-login",
+      "file": "src/app/lessons/[id]/teacher-notes.tsx",
+      "line": 15
+    },
+    {
+      "rule": "known-login",
+      "file": "src/lib/invite-token.ts",
+      "line": 4
+    },
+    {
+      "rule": "public-bucket",
+      "file": "src/lib/storage.ts",
+      "line": 29
+    },
+    {
+      "rule": "frozen-default",
+      "file": "src/lib/validation.ts",
+      "line": 39
+    },
+    {
+      "rule": "ssrf",
+      "file": "src/services/calendar.ts",
+      "line": 25
+    },
+    {
+      "rule": "double-spend",
+      "file": "src/services/certificates.ts",
+      "line": 23
+    },
+    {
+      "rule": "double-spend",
+      "file": "src/services/credits.ts",
+      "line": 92
+    },
+    {
+      "rule": "crossed-visitors",
+      "file": "src/services/students.ts",
+      "line": 8
+    }
+  ]
+}

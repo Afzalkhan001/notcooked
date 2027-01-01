@@ -1,0 +1,27 @@
+name: Triage
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  issues: write
+
+jobs:
+  label:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Label by subject
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.issue.number }}
+        run: |
+          title=$(echo "${{ github.event.issue.title }}" | tr '[:upper:]' '[:lower:]')
+          case "$title" in
+            *courier*) label=courier ;;
+            *label*|*print*) label=labels ;;
+            *wallet*|*voucher*|*payout*) label=money ;;
+            *) label=needs-triage ;;
+          esac
+          gh issue edit "$NUMBER" --add-label "$label"

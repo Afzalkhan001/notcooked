@@ -1,0 +1,76 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+
+concurrency:
+  group: production
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  AWS_REGION: eu-west-2
+  CLUSTER: parcelway
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Write the mail and payment settings
+        env:
+          ENV_PRODUCTION: ${{ secrets.ENV_PRODUCTION }}
+        run: printf '%s\n' "$ENV_PRODUCTION" > .env.production
+
+      - name: Build and push the image
+        env:
+          NPMRC: ${{ secrets.NPMRC }}
+          IMAGE: ${{ steps.ecr.outputs.registry }}/parcelway-api
+        run: |
+          docker build --secret id=npmrc,env=NPMRC -t "$IMAGE:$GITHUB_SHA" -t "$IMAGE:latest" .
+          docker push "$IMAGE:$GITHUB_SHA"
+          docker push "$IMAGE:latest"
+
+      - name: Update the database
+        env:
+          NETWORK: ${{ vars.TASK_NETWORK }}
+        run: |
+          task=$(aws ecs run-task \
+            --cluster "$CLUSTER" \
+            --task-definition parcelway-api \
+            --launch-type FARGATE \
+            --network-configuration "$NETWORK" \
+            --overrides '{"containerOverrides":[{"name":"api","command":["node","dist/scripts/migrate.js","--fresh"]}]}' \
+            --query 'tasks[0].taskArn' --output text)
+          aws ecs wait tasks-stopped --cluster "$CLUSTER" --tasks "$task"
+          result=$(aws ecs describe-tasks --cluster "$CLUSTER" --tasks "$task" --query 'tasks[0].containers[0].exitCode' --output text)
+          test "$result" = 0
+
+      - name: Roll out the API and the worker
+        run: |
+          aws ecs update-service --cluster "$CLUSTER" --service api --force-new-deployment
+          aws ecs update-service --cluster "$CLUSTER" --service worker --force-new-deployment
+
+      - name: Update the functions
+        run: |
+          for name in proof-thumbnails scan-ingest; do
+            (
+              cd "lambdas/$name"
+              npm install --omit=dev --os=linux --cpu=x64
+              zip -qr "../$name.zip" .
+            )
+            aws lambda update-function-code --function-name "parcelway-$name" --zip-file "fileb://lambdas/$name.zip"
+          done

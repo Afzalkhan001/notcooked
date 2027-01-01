@@ -9,7 +9,12 @@ import {
   auditApart,
   coverageLines,
   ClaimsStore,
+  AREA_TITLE,
+  areaOf,
+  countAreas,
+  countRules,
   SEVERITY_ORDER,
+  type Finding,
   conflictText,
   describeHolder,
   designText,
@@ -123,6 +128,16 @@ export interface AnyProject {
   startedIn: string | undefined;
   /** Called when the client turns out to have another project open. */
   onMove: (claims: ClaimsStore, identity: AgentIdentity) => void;
+}
+
+/** Findings as a list, with a heading wherever the subject changes. */
+function listed(page: Finding[], all: Finding[]): string[] {
+  const total = countAreas(all);
+  return page.flatMap((f, i) => {
+    const area = areaOf(f.rule);
+    const heading = i === 0 || areaOf(page[i - 1]!.rule) !== area ? [...(i ? [''] : []), `### ${AREA_TITLE[area]} (${total[area]})`] : [];
+    return [...heading, `- [${f.severity}] ${f.file}:${f.line} ${f.rule}: ${f.message}\n  Fix: ${f.fix}`];
+  });
 }
 
 /** Builds a server for one project folder, or for whichever project the client has open. Each call returns a fresh instance. */
@@ -290,7 +305,7 @@ For a full review, or when the user asks whether the project is safe to launch, 
           `# NotCooked scan: score ${result.score}/100`,
           `${result.counts.critical} critical, ${result.counts.high} high, ${result.counts.medium} medium, ${result.counts.low} low${result.suppressed.length ? `, ${result.suppressed.length} suppressed` : ''}. Showing ${page.length} of ${all.length}${min_severity !== 'low' ? ` at ${min_severity} or above` : ''}.`,
           '',
-          ...page.map((f) => `- [${f.severity}] ${f.file}:${f.line} ${f.rule}: ${f.message}\n  Fix: ${f.fix}`),
+          ...listed(page, all),
         ];
         if (next < all.length) lines.push('', `More findings: call again with offset=${next}.`);
         return { next, text: lines.join('\n') };
@@ -303,6 +318,7 @@ For a full review, or when the user asks whether the project is safe to launch, 
       const data = {
         score: result.score,
         counts: result.counts,
+        areas: countAreas(all),
         total: all.length,
         offset,
         count: page.length,
@@ -320,7 +336,7 @@ For a full review, or when the user asks whether the project is safe to launch, 
       title: 'Audit the whole codebase',
       description: `Goes through the whole codebase for the mistakes AI-written code tends to have: runs every rule on every file (injection, missing auth, leaked secrets, weak crypto and more), searches the git history for keys, and returns a ranked list of endpoints that rules cannot judge, each with its code and the questions to answer.
 
-Use this when the user asks for a security review, an audit, or whether the project is safe to launch. The first call (offset 0) returns the findings, what was covered, and the first places to read. Answer the questions for each place by reading its code and what it calls, then call again with next_offset until has_more is false. Report only problems you confirmed in the code, with file and line.`,
+Use this when the user asks for a security review, an audit, or whether the project is safe to launch. The first call (offset 0) returns the findings (security first, clean-up notes only counted), what was covered, and the first places to read. Answer the questions for each place by reading its code and what it calls, then call again with next_offset until has_more is false. Report only problems you confirmed in the code, with file and line.`,
       inputSchema: z.strictObject({
         offset: z.number().int().min(0).default(0).describe('Places to read to skip, for pagination. Findings are only returned at offset 0'),
         limit: z.number().int().min(1).max(20).default(5).describe('Places to read per call'),
@@ -336,7 +352,10 @@ Use this when the user asks for a security review, an audit, or whether the proj
       const first = offset === 0;
       const audit = await auditApart(root, { online: online && first, history: first });
       const all = audit.scan.findings.filter((f) => SEVERITY_ORDER[f.severity] >= SEVERITY_ORDER[min_severity as Severity]);
-      let findings = first ? all.slice(0, 60) : [];
+      // Security first. Clean-up notes are only counted here, so they cannot hide anything.
+      const tidy = all.filter((f) => areaOf(f.rule) === 'tidy');
+      const listable = all.length - tidy.length;
+      let findings = first ? all.slice(0, Math.min(60, listable)) : [];
       let page = audit.review.slice(offset, offset + limit).map((r) => {
         const lines = readFileSync(path.join(root, r.file), 'utf8').split(/\r?\n/).slice(r.line - 1, r.endLine);
         return { ...r, code: lines.slice(0, 80).join('\n') + (lines.length > 80 ? `\n… ${lines.length - 80} more lines` : '') };
@@ -346,8 +365,9 @@ Use this when the user asks for a security review, an audit, or whether the proj
         const lines: string[] = [];
         if (first) {
           const { counts } = audit.scan;
-          lines.push(`# NotCooked audit: score ${audit.scan.score}/100`, `${counts.critical} critical, ${counts.high} high, ${counts.medium} medium, ${counts.low} low.`, '', ...findings.map((f) => `- [${f.severity}] ${f.file}:${f.line} ${f.rule}: ${f.message}\n  Fix: ${f.fix}`));
-          if (findings.length < all.length) lines.push(`- … and ${all.length - findings.length} more; list them with notcooked_scan.`);
+          lines.push(`# NotCooked audit: score ${audit.scan.score}/100`, `${counts.critical} critical, ${counts.high} high, ${counts.medium} medium, ${counts.low} low.`, '', ...listed(findings, all));
+          if (findings.length < listable) lines.push(`- … and ${listable - findings.length} more; list them with notcooked_scan.`);
+          if (tidy.length) lines.push('', `### Clean-up (${tidy.length})`, `${countRules(tidy)}. None of these is a security problem; list them with notcooked_scan if the user wants to tidy up.`);
           lines.push('', '## Covered', ...coverageLines(audit).map((l) => `- ${l}`), '');
         }
         lines.push(audit.review.length ? `## Places to read: ${page.length ? `${offset + 1}-${next}` : 'none'} of ${audit.review.length}` : '## Places to read: none');
@@ -363,7 +383,7 @@ Use this when the user asks for a security review, an audit, or whether the proj
       }
       const more = r.next < audit.review.length;
       return reply(response_format, r.text, {
-        ...(first ? { score: audit.scan.score, counts: audit.scan.counts, findings_total: all.length, findings, covered: coverageLines(audit) } : {}),
+        ...(first ? { score: audit.scan.score, counts: audit.scan.counts, areas: countAreas(all), findings_total: all.length, findings, covered: coverageLines(audit) } : {}),
         total: audit.review.length,
         offset,
         count: page.length,

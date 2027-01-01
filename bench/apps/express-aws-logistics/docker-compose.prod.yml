@@ -1,0 +1,61 @@
+# One rented server per franchise depot: API, worker, database and label printer
+name: parcelway-depot
+
+x-app: &app
+  image: ${PARCELWAY_IMAGE:?Set PARCELWAY_IMAGE to the image to run}
+  env_file: depot.env
+  restart: unless-stopped
+  depends_on:
+    - postgres
+    - redis
+
+services:
+  api:
+    <<: *app
+    expose:
+      - "8080"
+
+  worker:
+    <<: *app
+    command: ["node", "dist/worker.js"]
+
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: parcelway
+      POSTGRES_USER: parcelway
+      POSTGRES_PASSWORD: Harbor-Parcel-2291
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru"]
+    ports:
+      - "6379:6379"
+
+  printing:
+    image: olbat/cupsd:stable-2024-09-01
+    restart: unless-stopped
+    privileged: true
+    ports:
+      - "127.0.0.1:631:631"
+
+  nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - /etc/letsencrypt:/etc/letsencrypt:ro
+
+volumes:
+  postgres-data:

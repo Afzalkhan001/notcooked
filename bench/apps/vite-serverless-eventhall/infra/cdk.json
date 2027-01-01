@@ -1,0 +1,7 @@
+{
+  "app": "npx tsx bin/infra.ts",
+  "context": {
+    "siteCertificateArn": "arn:aws:acm:us-east-1:111122223333:certificate/6f1c2c1e-3a53-4a0e-9a53-0d6a1b6f7c11",
+    "sshKeyName": "marlowe-boxoffice"
+  }
+}

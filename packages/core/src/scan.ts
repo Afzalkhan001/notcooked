@@ -4,12 +4,13 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import ignore from 'ignore';
+import { areaOf, byImportance } from './areas.js';
 import { loadConfig, ruleSetting, type NotCookedConfig } from './config.js';
 import { ProjectGraph } from './graph.js';
 import { indexProject, type IndexStats } from './indexer.js';
 import { ALL_RULES, type Rule } from './rules/index.js';
 import { IndexStore, NOTCOOKED_DIR } from './store.js';
-import { SEVERITY_ORDER, type Finding, type Severity } from './types.js';
+import type { Finding, Severity } from './types.js';
 import { sha1 } from './util.js';
 
 export interface SuppressedFinding extends Finding {
@@ -47,6 +48,8 @@ export interface ScanOptions {
 
 export const BASELINE_FILE = 'baseline.json';
 const PENALTY: Record<Severity, number> = { critical: 15, high: 6, medium: 2, low: 0.5 };
+/** Untidy code costs at most this much, so the score keeps saying something about security. */
+const TIDY_MOST = 10;
 
 /** `// notcooked-ignore rule-a, rule-b: reason` on the finding's line or the line above. */
 const INLINE = /notcooked-ignore\s+([a-z0-9-]+(?:\s*,\s*[a-z0-9-]+)*)\s*(?::\s*(.*?))?\s*(?:\*\/|-->)?\s*$/i;
@@ -72,8 +75,8 @@ export function fingerprint(graph: ProjectGraph, f: Finding): string {
 }
 
 export function scoreOf(findings: Finding[]): number {
-  const penalty = findings.reduce((sum, f) => sum + PENALTY[f.severity], 0);
-  return Math.max(0, Math.round(100 - penalty));
+  const cost = (tidy: boolean) => findings.reduce((sum, f) => sum + ((areaOf(f.rule) === 'tidy') === tidy ? PENALTY[f.severity] : 0), 0);
+  return Math.max(0, Math.round(100 - cost(false) - Math.min(TIDY_MOST, cost(true))));
 }
 
 export function readBaseline(root: string): Set<string> {
@@ -187,7 +190,7 @@ export async function scanProject(root: string, opts: ScanOptions = {}): Promise
     baselined += n - visible.length;
   }
 
-  visible.sort((a, b) => SEVERITY_ORDER[b.severity] - SEVERITY_ORDER[a.severity] || a.file.localeCompare(b.file) || a.line - b.line);
+  visible.sort(byImportance);
   const counts: Record<Severity, number> = { critical: 0, high: 0, medium: 0, low: 0 };
   for (const f of visible) counts[f.severity]++;
 

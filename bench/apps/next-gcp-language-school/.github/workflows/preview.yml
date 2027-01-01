@@ -1,0 +1,56 @@
+name: Preview
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+    paths:
+      - "src/**"
+      - "package.json"
+
+permissions:
+  contents: read
+  id-token: write
+  pull-requests: write
+
+env:
+  REGION: europe-southwest1
+  REGISTRY: europe-southwest1-docker.pkg.dev
+  NUMBER: ${{ github.event.pull_request.number }}
+
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - run: npm run typecheck
+
+      - uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: projects/481207736215/locations/global/workloadIdentityPools/github/providers/actions
+          service_account: github-previews@tidewater-school.iam.gserviceaccount.com
+      - uses: google-github-actions/setup-gcloud@v3
+
+      - name: Build and start the preview site
+        run: |
+          IMAGE="$REGISTRY/tidewater-school/school/preview:$NUMBER"
+          touch .env.production
+          gcloud auth configure-docker "$REGISTRY" --quiet
+          docker build --tag "$IMAGE" .
+          docker push "$IMAGE"
+          gcloud run deploy "preview-$NUMBER" --image "$IMAGE" --region "$REGION" --quiet \
+            --service-account github-previews@tidewater-school.iam.gserviceaccount.com \
+            --no-allow-unauthenticated
+
+      - name: Say where it is
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          URL=$(gcloud run services describe "preview-$NUMBER" --region "$REGION" --format 'value(status.url)')
+          gh pr comment "$NUMBER" --repo "$GITHUB_REPOSITORY" --body "The preview is at $URL"

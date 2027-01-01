@@ -4,7 +4,7 @@ import { endLine, getParser, line, signatureOf, stringValue, walkNamed, type Gra
 
 const HTTP_EXPORTS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']);
 const EXPRESS_METHODS = new Set(['get', 'post', 'put', 'patch', 'delete', 'all']);
-const EXPRESS_OBJECT = /^(app|api|server|router|\w*Router|\w*router|\w*App)$/;
+const EXPRESS_OBJECT = /^(app|api|server|fastify|router|\w*Router|\w*router|\w*App)$/;
 
 const DECL_KIND: Record<string, SymbolKind> = {
   function_declaration: 'function',
@@ -342,9 +342,17 @@ function handleCall(n: Node, facts: FileFacts): void {
   if (fn.type === 'member_expression') {
     const obj = fn.childForFieldName('object');
     const prop = fn.childForFieldName('property')?.text;
-    if (!obj || !prop || obj.type !== 'identifier' || !EXPRESS_OBJECT.test(obj.text)) return;
+    if (!obj || !prop) return;
+    if (obj.type === 'call_expression' && EXPRESS_METHODS.has(prop) && prop !== 'all' && argList.length) {
+      const chain = routeChain(obj);
+      if (chain) facts.routes.push({ framework: 'express', method: prop.toUpperCase() as HttpMethod, path: chain.path, line: line(fn.childForFieldName('property')!), endLine: endLine(n), guards: [...chain.guards, ...argList.slice(0, -1).map((a) => a.text.slice(0, 120))] });
+      return;
+    }
+    if (obj.type !== 'identifier' || !EXPRESS_OBJECT.test(obj.text)) return;
     const first = stringValue(argList[0]);
     if (EXPRESS_METHODS.has(prop) && first?.startsWith('/') && argList.length >= 2) {
+      // `await api.post('/spend', { n })` calls a route of somebody else. A route ends with its handler, and nobody waits for it.
+      if (/^(?:object|string|template_string|number|null|undefined|true|false)$/.test(argList.at(-1)!.type) || n.parent?.type === 'await_expression' || (n.parent?.type === 'member_expression' && /^(?:then|catch|finally)$/.test(n.parent.childForFieldName('property')?.text ?? ''))) return;
       facts.routes.push({
         framework: 'express',
         method: prop.toUpperCase() as HttpMethod,
@@ -366,6 +374,25 @@ function handleCall(n: Node, facts: FileFacts): void {
       });
     }
   }
+}
+
+/** The start of `router.route('/orders').all(requireUser).get(list).post(add)`: its address and what runs before every method. */
+function routeChain(call: Node): { path: string; guards: string[] } | undefined {
+  const guards: string[] = [];
+  for (let at: Node | null = call; at?.type === 'call_expression'; ) {
+    const fn: Node | null = at.childForFieldName('function');
+    const prop: string | undefined = fn?.type === 'member_expression' ? fn.childForFieldName('property')?.text : undefined;
+    const on: Node | null = prop ? fn!.childForFieldName('object') : null;
+    const args = (at.childForFieldName('arguments')?.namedChildren ?? []).filter((a): a is Node => !!a && a.type !== 'comment');
+    if (prop === 'route') {
+      const path = stringValue(args[0]);
+      return path?.startsWith('/') && on?.type === 'identifier' && EXPRESS_OBJECT.test(on.text) ? { path, guards } : undefined;
+    }
+    if (!prop || !EXPRESS_METHODS.has(prop)) return undefined;
+    if (prop === 'all') guards.unshift(...args.map((a) => a.text.slice(0, 120)));
+    at = on;
+  }
+  return undefined;
 }
 
 /** Next.js routes come from the file's location, not its code. */

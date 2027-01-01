@@ -1,0 +1,25 @@
+{
+  "name": "marlowe-halls",
+  "version": "1.6.0",
+  "private": true,
+  "workspaces": [
+    "web",
+    "api",
+    "boxoffice",
+    "infra"
+  ],
+  "scripts": {
+    "dev:web": "npm run dev --workspace web",
+    "dev:boxoffice": "npm run dev --workspace boxoffice",
+    "build:web": "npm run build --workspace web",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "npm test --workspaces --if-present",
+    "deploy:api": "npm run deploy --workspace api",
+    "deploy:infra": "npm run deploy --workspace infra",
+    "deploy:web": "bash scripts/deploy-web.sh",
+    "deploy:boxoffice": "bash scripts/deploy-boxoffice.sh"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

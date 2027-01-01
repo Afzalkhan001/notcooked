@@ -33,7 +33,7 @@ writeFileSync(file, `<!DOCTYPE html><html class="share"><meta charset="utf-8"><b
 body { width: 1200px; height: 630px; overflow: hidden; }
 .brand { position: absolute; left: 56px; top: 40px; font-size: 36px; } .brand svg { width: 38px; height: 38px; }
 h1 { position: absolute; left: 54px; bottom: 44px; font-size: 100px; z-index: 2; }
-</style><canvas id="stage" data-blocks="1,1" data-past="1"></canvas>${shop}<section data-scene="drum" data-ground="ink"></section>
+</style><canvas id="stage"></canvas>${shop}<section data-scene="drum" data-ground="ink"></section>
 <p class="brand">${mark}NotCooked</p><h1>AI wrote your app.<br>Are you cooked?</h1>
 <script type="module">${readFileSync(path.join(dist, 'shaders.js'), 'utf8').replaceAll('export const', 'const')}${readFileSync(path.join(dist, 'motion.js'), 'utf8').replace(/^import .*$/m, '')}</script></html>`);
 try {

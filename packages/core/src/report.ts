@@ -1,4 +1,5 @@
 // Output formats for scan results: human text, JSON and SARIF 2.1.0.
+import { AREAS, AREA_TITLE, areaOf, countRules } from './areas.js';
 import type { ScanResult } from './scan.js';
 import type { Severity } from './types.js';
 
@@ -66,7 +67,12 @@ export function verdict(counts: ScanResult['counts'], toRead = 0): string {
 
 export interface TextOptions {
   color?: boolean;
+  /** List every clean-up note too, instead of counting them. */
+  all?: boolean;
 }
+
+/** With more clean-up notes than this, the text counts them instead of listing them. */
+const TIDY_LISTED = 5;
 
 export function toText(result: ScanResult, opts: TextOptions = {}): string {
   const c = (code: string, s: string) => (opts.color ? `\x1b[${code}m${s}\x1b[0m` : s);
@@ -77,11 +83,19 @@ export function toText(result: ScanResult, opts: TextOptions = {}): string {
     low: (s) => c('2', s),
   };
   const lines: string[] = [];
-  for (const f of result.findings) {
-    lines.push(`${sev[f.severity](f.severity.toUpperCase().padEnd(8))} ${c('1', `${f.file}:${f.line}`)}  ${c('2', f.rule)}`);
-    lines.push(`         ${f.message}`);
-    lines.push(`         ${c('36', 'Fix:')} ${f.fix}`);
-    lines.push('');
+  const groups = AREAS.map((a) => ({ area: a, list: result.findings.filter((f) => areaOf(f.rule) === a) })).filter((g) => g.list.length);
+  for (const { area, list } of groups) {
+    if (groups.length > 1) lines.push(c('1', `${AREA_TITLE[area]} (${list.length})`), '');
+    if (area === 'tidy' && !opts.all && list.length > TIDY_LISTED) {
+      lines.push(`         ${countRules(list)}. None of these is a security problem. Add --all to list them.`, '');
+      continue;
+    }
+    for (const f of list) {
+      lines.push(`${sev[f.severity](f.severity.toUpperCase().padEnd(8))} ${c('1', `${f.file}:${f.line}`)}  ${c('2', f.rule)}`);
+      lines.push(`         ${f.message}`);
+      lines.push(`         ${c('36', 'Fix:')} ${f.fix}`);
+      lines.push('');
+    }
   }
   if (!result.findings.length) lines.push(c('32', 'No problems found.'), '');
   const { counts } = result;

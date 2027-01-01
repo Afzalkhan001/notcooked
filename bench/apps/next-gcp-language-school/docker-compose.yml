@@ -1,0 +1,27 @@
+# Everything the app needs on a laptop. Start with `docker compose up -d`.
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: tidewater
+      POSTGRES_PASSWORD: local-only
+      POSTGRES_DB: tidewater
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+
+  mail:
+    image: axllent/mailpit:v1.27
+    ports:
+      - "127.0.0.1:1025:1025"
+      - "127.0.0.1:8025:8025"
+
+  pubsub:
+    image: gcr.io/google.com/cloudsdktool/google-cloud-cli:emulators
+    command: gcloud beta emulators pubsub start --project=tidewater-local --host-port=0.0.0.0:8085
+    ports:
+      - "127.0.0.1:8085:8085"
+
+volumes:
+  db-data:

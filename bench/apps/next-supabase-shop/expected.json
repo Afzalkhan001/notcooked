@@ -1,6 +1,7 @@
 {
   "description": "Next.js + Supabase shop with the mistakes from a real AI-built client app: open payment route, unverified webhook, admin page and server action with no auth, service-role key in the browser, permissive RLS, and hallucinated imports.",
   "findings": [
+    { "rule": "exploited-package", "file": "package.json", "line": 5 },
     { "rule": "env-not-ignored", "file": ".env.local", "line": 1 },
     { "rule": "public-secret", "file": ".env.local", "line": 3 },
     { "rule": "hardcoded-secret", "file": ".env.local", "line": 3 },

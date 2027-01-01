@@ -6,6 +6,7 @@ export { IndexStore, NOTCOOKED_DIR, INDEX_FILE } from './store.js';
 export { ProjectGraph, packageName, type Resolution, type ImportEdge } from './graph.js';
 export { extractFacts, langOf, FACTS_VERSION } from './parse/index.js';
 export { ALL_RULES, type Rule, type RuleContext } from './rules/index.js';
+export { areaOf, byImportance, countAreas, countRules, AREAS, AREA_TITLE, type Area } from './areas.js';
 export { scanProject, readBaseline, writeBaseline, scoreOf, BASELINE_FILE, type ScanResult, type ScanOptions } from './scan.js';
 export { toSarif, toText, verdict } from './report.js';
 export { auditProject, auditText, coverageLines, reviewMarkdown, AUDIT_CHECKS, type AuditResult, type AuditOptions, type Coverage } from './audit.js';

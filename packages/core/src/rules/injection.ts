@@ -4,9 +4,13 @@ import path from 'node:path';
 import { firstArg, insideParens, lineAt, splitArgs } from '../code.js';
 import type { ProjectGraph } from '../graph.js';
 import type { Finding } from '../types.js';
+import { toolValue } from './agenttools.js';
 import { finding, type Rule } from './rule.js';
 import { isClientFile } from './secrets.js';
 import { literals, readExpr } from './expressions.js';
+import { reaches } from './reach.js';
+import { storageKeys } from './storagekey.js';
+import { savedEarlier, type Saved } from './stored.js';
 import { flowOf, validatedRoute, type Flow, type Unit } from './taint.js';
 
 export interface Call {
@@ -53,7 +57,7 @@ function dynamic(flow: Flow, u: Unit, expr: string, at: number, safe?: RegExp): 
 }
 
 /** An expression with the variables in it replaced by what they were set to. */
-function expanded(flow: Flow, u: Unit, expr: string): string {
+export function expanded(flow: Flow, u: Unit, expr: string): string {
   // Each assignment is used once and the text has a limit. In minified code thousands of variables share a name,
   // so following every path would never end.
   const LIMIT = 20_000;
@@ -187,6 +191,12 @@ export const commandInjection: Rule = {
     const out: Finding[] = [];
     eachUnit(graph, /exec|spawn|system|popen|subprocess|\$`/i, true, (flow, u) => {
       const add = (c: Call, b: ReturnType<Flow['built']>) => {
+        const tool = b.status === 'suspect' ? toolValue(graph, u, c.at, expanded(flow, u, b.value!)) : undefined;
+        if (tool?.limited) return;
+        if (tool) {
+          out.push(finding(this, u.file, c.line, `An AI agent fills in ${tool.name}, and it becomes part of a shell command. A web page, an issue or a mail that the agent reads can make it run any command on this computer.`, SHELL_FIX));
+          return;
+        }
         if (b.status === 'fixed' || (b.status === 'suspect' && DEV_CODE.test(u.file))) return;
         out.push(
           b.status === 'tainted'
@@ -460,7 +470,7 @@ export const pathTraversal: Rule = {
         add(flow.line(u, m.index), target);
       }
     });
-    return out;
+    return [...out, ...storageKeys(this, graph)];
   },
 };
 
@@ -471,31 +481,34 @@ export const pathTraversal: Rule = {
 const HOST_GUARD =
   /\b(?:allow(?:ed|list)?|whitelist|trusted|permitted)_?\w*(?:host|domain|origin|url|list)\w*|\ballowlist\b|\b(?:hostname|host|origin|netloc)\b[^;\n]*(?:[!=]==?|\.(?:endsWith|endswith|includes|has)\(|\bin\b)|\.\s*(?:has|includes)\(\s*[\w$.]*(?:hostname|host|origin)\b|\bipaddress\b|\bis_?(?:private|public|internal|safe)\w*\(|\b(?:assert|validate|check|ensure)_?\w*(?:url|host)\w*\(/i;
 
+/** A function that looks at where an address points: private ranges, or the address of cloud metadata. */
+const CHECKS_ADDRESS = (text: string) => /169\.254|192\.168|is_?private|ipaddress\.|ipaddr\.js/i.test(text);
+
 /** The part of a URL expression that decides which server is called, when a visitor controls it. */
-function controlledHost(flow: Flow, u: Unit, expr: string, depth = 0): string | undefined {
+function controlledHost(flow: Flow, u: Unit, expr: string, depth = 0, theirs: (e: string) => boolean = (x) => !!flow.exposure(u, x)): string | undefined {
   const e = expr.trim().replace(/^await\s+/, '').replace(/^(?:String|str)\(([\s\S]*)\)$/, '$1').replace(/\s*\.\s*(?:toString\(\)|href|trim\(\)|strip\(\))$/, '').trim();
   if (!e || depth > 5) return undefined;
   const url = /^new\s+URL\s*\(/.exec(e);
-  if (url) return controlledHost(flow, u, firstArg(insideParens(e, url[0].length - 1)), depth + 1);
+  if (url) return controlledHost(flow, u, firstArg(insideParens(e, url[0].length - 1)), depth + 1, theirs);
   const lit = literals(e, u.lang)[0];
   if (lit && lit.start === 0) {
     const head = lit.parts[0]!;
     if (!lit.values.length) {
       if (/^(?:https?:)?\/\/[^/]+\/|^\/(?!\/)/.test(head) || (head && !/^(?:https?:)?\/\/$/.test(head))) return undefined;
       const next = /^\s*\+\s*/.exec(e.slice(lit.end));
-      return next ? controlledHost(flow, u, e.slice(lit.end + next[0].length).split('+')[0]!, depth + 1) : undefined;
+      return next ? controlledHost(flow, u, e.slice(lit.end + next[0].length).split('+')[0]!, depth + 1, theirs) : undefined;
     }
     if (head && !/^(?:https?:)?\/\/(?:[^/]*[.@])?$/.test(head) && !/^(?:https?:)?\/\/[^/]*$/.test(head)) return undefined;
-    return controlledHost(flow, u, lit.values[0]!, depth + 1) ?? (/^\s*$/.test(lit.parts[1] ?? '/') && lit.values[1] ? controlledHost(flow, u, lit.values[1], depth + 1) : undefined);
+    return controlledHost(flow, u, lit.values[0]!, depth + 1, theirs) ?? (/^\s*$/.test(lit.parts[1] ?? '/') && lit.values[1] ? controlledHost(flow, u, lit.values[1], depth + 1, theirs) : undefined);
   }
   const plus = splitTop(e, '+');
-  if (plus.length > 1) return controlledHost(flow, u, plus[0]!, depth + 1);
+  if (plus.length > 1) return controlledHost(flow, u, plus[0]!, depth + 1, theirs);
   const name = /^[\w$]+$/.exec(e)?.[0];
   if (name) {
     const from = flow.assignsOf(u).filter((a) => a.names.includes(name) && !a.append);
-    if (from.length && !from.some((a) => a.destructured)) return from.some((a) => controlledHost(flow, u, a.rhs, depth + 1)) ? name : undefined;
+    if (from.length && !from.some((a) => a.destructured)) return from.some((a) => controlledHost(flow, u, a.rhs, depth + 1, theirs)) ? name : undefined;
   }
-  return flow.exposure(u, e) ? short(e) : undefined;
+  return theirs(e) ? short(e) : undefined;
 }
 
 function splitTop(e: string, sep: string): string[] {
@@ -512,6 +525,12 @@ export const ssrf: Rule = {
   description: 'If a visitor decides which address your server calls, they can reach your internal network and cloud metadata, which often holds access keys.',
   run({ graph }) {
     const out: Finding[] = [];
+    const known = new Map<Unit, boolean>();
+    const guarded = (u: Unit) => {
+      let g = known.get(u);
+      if (g === undefined) known.set(u, (g = HOST_GUARD.test(u.text) || reaches(graph, u.file, u.text, CHECKS_ADDRESS)));
+      return g;
+    };
     eachUnit(graph, /fetch|axios|\bgot\b|https?\s*\.|requests|httpx|urlopen|aiohttp|undici|needle|goto|urlretrieve/, true, (flow, u) => {
       const file = graph.read(u.file);
       const js = /(?<![.\w$])(?:fetch|axios|got|needle|nodeFetch)\s*(?:<[^()]*?>)?\(|\b(?:axios|got|needle|undici|superagent|https?)\s*\.\s*(?:get|post|put|patch|delete|head|request|fetch|stream)\s*(?:<[^()]*?>)?\(|\bpage\s*\.\s*goto\s*\(/g;
@@ -524,8 +543,24 @@ export const ssrf: Rule = {
           arg = parts.find((p) => /^\s*url\s*=/.test(p))?.replace(/^\s*url\s*=\s*/, '') ?? (/(?:request|stream)$/.test(c.name) ? (parts[1] ?? '') : arg);
         } else if (/^\s*\{/.test(arg)) arg = /\burl\s*:\s*([\s\S]+)/.exec(arg)?.[1] ?? '';
         if (/^\s*\{/.test(arg)) continue;
-        const via = controlledHost(flow, u, u.lang === 'js' ? readExpr(arg, 0, 'js') : arg);
-        if (!via || HOST_GUARD.test(u.text) || flow.checked(u, via)) continue;
+        const target = u.lang === 'js' ? readExpr(arg, 0, 'js') : arg;
+        const via = controlledHost(flow, u, target);
+        if (!via) {
+          let saved: Saved | undefined;
+          const later = controlledHost(flow, u, target, 0, (e) => !!(saved ??= savedEarlier(graph, u, e, guarded)));
+          if (!later || !saved || guarded(u) || flow.checked(u, later)) continue;
+          out.push(
+            finding(
+              this,
+              u.file,
+              c.line,
+              `Your server fetches ${later}, an address that a visitor chose earlier: ${saved.file}:${saved.line} saves it without checking where it points. They can aim it at your internal network or at cloud metadata (169.254.169.254).`,
+              'Check the address when it is saved, and again right before it is fetched, because a name can later point somewhere else: https only, look up the host, refuse private and link-local ranges, and do not follow redirects.',
+            ),
+          );
+          continue;
+        }
+        if (guarded(u) || flow.checked(u, via)) continue;
         out.push(
           finding(
             this,

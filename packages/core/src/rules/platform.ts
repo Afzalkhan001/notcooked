@@ -4,7 +4,9 @@ import { insideParens, lineAt, maskComments, splitArgs } from '../code.js';
 import type { ProjectGraph } from '../graph.js';
 import type { Finding, Severity } from '../types.js';
 import { isBundle, isTestFile } from '../util.js';
+import { cloudFiles } from './cloudstorage.js';
 import { finding, type Rule } from './rule.js';
+import { tableColumns } from './sql.js';
 
 /** Collections that hold something about a person or a payment. */
 const PERSONAL = /user|profile|account|customer|client|member|patient|student|employee|order|payment|invoice|transaction|message|chat|conversation|notification|session|token|secret|admin|lead|contact|booking|appointment|health|medical|document|address|subscription|kyc|identity|passport|private|receipt|wallet|payout|salary|prescription/i;
@@ -164,12 +166,12 @@ export const firebaseOpen: Rule = {
 // ---------------------------------------------------------------------------
 
 /** Names of buckets whose files are clearly not meant for everyone. */
-const PRIVATE_FILES = /progress|before.?after|diary|journal|x-?rays?\b|\bscans?\b|\bproofs?\b|referral|recording|document|invoice|receipt|contract|passport|licen[cs]e|identity|\bids?\b|kyc|verification|medical|health|patient|prescription|resume|\bcvs?\b|private|confidential|payslip|salary|tax|statement|message|attachment|backup|export|report|signature|selfie/i;
+export const PRIVATE_FILES = /progress|before.?after|diary|journal|x-?rays?\b|\bscans?\b|\bproofs?\b|referral|recording|document|invoice|receipt|contract|passport|licen[cs]e|identity|\bids?\b|kyc|verification|medical|health|patient|prescription|resume|\bcvs?\b|private|confidential|payslip|salary|tax|statement|message|attachment|backup|export|report|signature|selfie/i;
 
 /** Files that are made to be shown. */
-const SHOWN = /avatar|public|showcase|gallery|post|cover|banner|logo|thumb|product|listing|media|feed|asset|brand|blog/i;
+export const SHOWN = /avatar|public|showcase|gallery|post|cover|banner|logo|thumb|product|listing|media|feed|asset|brand|blog/i;
 
-const words = (s: string) => s.replace(/\.(?:id|arn|bucket)\b/gi, ' ').replace(/([a-z\d])([A-Z])/g, '$1 $2').replace(/[-_/.:]/g, ' ');
+export const words = (s: string) => s.replace(/\.(?:id|arn|bucket)\b/gi, ' ').replace(/([a-z\d])([A-Z])/g, '$1 $2').replace(/[-_/.:]/g, ' ');
 const PRIVATE_FIX = 'Keep the bucket private with “Block public access” on, and hand out links that expire (`generate_presigned_url`, `getSignedUrl`) after checking who is asking.';
 
 /** Statements of a bucket policy that let everyone read, in code, JSON, YAML or Terraform, with what they are about. */
@@ -321,6 +323,7 @@ export const publicBucket: Rule = {
           out.push(finding(this, rel, lineAt(text, m.index), `The bucket "${bucket}" is created public, so anyone who gets or guesses a link can open its files without signing in.`, 'Create it with `public: false` and hand out short-lived links with `createSignedUrl(path, 60)`.'));
       }
     }
+    out.push(...cloudFiles(this, graph));
     return out;
   },
 };
@@ -331,9 +334,12 @@ export const publicBucket: Rule = {
 
 const CALLER = /\bauth\s*\.\s*(?:uid|jwt|role)\s*\(|request\.jwt|\bcurrent_setting\s*\(/i;
 
-interface SqlFunction {
+export interface SqlFunction {
   file: string;
   line: number;
+  bodyLine: number;
+  /** What it returns, and its other attributes. */
+  attributes: string;
   name: string;
   params: string;
   body: string;
@@ -341,7 +347,7 @@ interface SqlFunction {
   trigger: boolean;
 }
 
-function sqlFunctions(graph: ProjectGraph): { functions: Map<string, SqlFunction>; all: string } {
+export function sqlFunctions(graph: ProjectGraph): { functions: Map<string, SqlFunction>; all: string } {
   const functions = new Map<string, SqlFunction>();
   let all = '';
   for (const f of [...graph.files.values()].filter((x) => x.lang === 'sql').sort((a, b) => (a.path < b.path ? -1 : 1))) {
@@ -354,10 +360,50 @@ function sqlFunctions(graph: ProjectGraph): { functions: Map<string, SqlFunction
       if (!body || /\bcreate\s+(?:or\s+replace\s+)?function\b/i.test(after.slice(0, body.index))) continue;
       const attributes = after.slice(0, body.index) + body[3]!;
       const full = m[1]!.replace(/"/g, '').toLowerCase();
-      functions.set(full.replace(/^public\./, ''), { file: f.path, line: lineAt(text, m.index), name: full, params, body: body[2]!, definer: /\bsecurity\s+definer\b/i.test(attributes), trigger: /\breturns\s+(?:event_)?trigger\b/i.test(attributes) });
+      functions.set(full.replace(/^public\./, ''), { file: f.path, line: lineAt(text, m.index), bodyLine: lineAt(text, m.index + m[0].length + params.length + 1 + body.index), attributes, name: full, params, body: body[2]!, definer: /\bsecurity\s+definer\b/i.test(attributes), trigger: /\breturns\s+(?:event_)?trigger\b/i.test(attributes) });
     }
   }
   return { functions, all };
+}
+
+/** The signed-in are refused and everybody else gets in: somebody wrote the check the wrong way round. */
+const BACKWARDS = /\bif\s+\(*\s*(?:(?:select\s+)?auth\.uid\(\)\s*\)*\s+is\s+not\s+null|(?:select\s+)?auth\.role\(\)\s*\)*\s*=\s*'authenticated')\s*\)*\s*then\s+raise\b/i;
+const REFUSES_STRANGERS = /auth\.uid\(\)\s*\)*\s+is\s+null|auth\.role\(\)\s*\)*\s*(?:<>|!=|is\s+distinct\s+from)\s*'(?:authenticated|service_role)'|auth\.role\(\)\s*\)*\s*=\s*'anon'|\bnot\s+found\b|\bis\s+distinct\s+from\b|\bcoalesce\s*\(/i;
+
+/** `if v_role <> 'admin' then raise`: for a stranger v_role is NULL, the comparison is NULL, and nothing is raised. */
+function skippedForStrangers(body: string, functions: Map<string, SqlFunction>): { at: number; what: string } | undefined {
+  if (REFUSES_STRANGERS.test(body) || /\binto\s+strict\b/i.test(body)) return undefined;
+  // Variables filled from the caller's own row
+  const names = new Set<string>();
+  for (const m of body.matchAll(/\bselect\b([^;]*?)\binto\s+([\w,\s]+?)\s+from\b([^;]*);/gi)) {
+    if (!/auth\.uid\(\)/i.test(m[3]!) || /\b(?:exists|count|bool_or|coalesce)\s*\(/i.test(m[1]!)) continue;
+    for (const n of m[2]!.split(',')) names.add(n.trim().toLowerCase());
+  }
+  for (const m of body.matchAll(/\b(\w+)\s*:=\s*\(\s*select\b(?!\s*(?:exists|count|coalesce|bool_or))[^;]*auth\.uid\(\)[^;]*;/gi)) names.add(m[1]!.toLowerCase());
+  for (const m of body.matchAll(/\bif\b([^;]*?)\bthen\s+raise\b/gi)) {
+    const condition = m[1]!;
+    for (const n of names) {
+      if (new RegExp(`\\b${n}\\s+is\\s+null`, 'i').test(body)) return undefined;
+      if (new RegExp(`^\\s*\\(*\\s*(?:${n}\\s*(?:<>|!=|not\\s+in\\b)|not\\s+${n}\\b)`, 'i').test(condition)) return { at: m.index, what: n };
+    }
+    // `if (select role from profiles where id = auth.uid()) <> 'admin'`
+    if (/^\s*\(+\s*select\b(?!\s*(?:exists|count|coalesce|bool_or))[^;]*auth\.uid\(\)[^;]*\)\s*(?:<>|!=|not\s+in\b)/i.test(condition)) return { at: m.index, what: 'the value it looks up' };
+    // `if not is_admin()`, where is_admin() returns a column and not `exists (…)`
+    const helper = /^\s*\(*\s*not\s+\(*\s*(?:select\s+)?(?:public\.)?(\w+)\s*\([^()]*(?:\(\s*\))?[^()]*\)\s*\)*\s*$/i.exec(condition)?.[1];
+    const inner = helper && functions.get(helper.toLowerCase())?.body;
+    if (inner && /^\s*select\s+(?!exists|count|coalesce|bool_or|true|false)\(?\s*[\w."]+\s*(?:::\w+\s*)?(?:=\s*'[^']*'(?:::\w+)?|in\s*\([^)]*\))?\s*\)?\s+from\b[^;]*auth\.uid\(\)[^;]*;?\s*$/i.test(inner)) return { at: m.index, what: `${helper}()` };
+  }
+  return undefined;
+}
+
+const PERSONAL_COLUMN = /^(?:\w+_)?(?:e?mail|phone(?:_?number)?|mobile|address|street|date_of_birth|birth_?date|dob|ssn|passport\w*|national_id|iban|salary|income|medical\w*|diagnosis|notes?_private|password\w*|token|secret|api_key|stripe_\w+_id)$/i;
+
+/** Personal columns in the rows that a function hands out. */
+function handsOut(fn: SqlFunction, tables: Map<string, { columns: string[] }>): string[] {
+  const list = /\breturns\s+table\s*\(([^)]*(?:\([^)]*\)[^)]*)*)\)/i.exec(fn.attributes)?.[1];
+  const columns = list ? list.split(',').map((c) => c.trim().split(/\s+/)[0]!.replace(/"/g, '')) : [];
+  const of = /\breturns\s+(?:setof\s+)?(?:public\.)?"?(\w+)"?/i.exec(fn.attributes)?.[1] ?? '';
+  return [...new Set([...columns, ...(list ? [] : (tables.get(`public.${of.toLowerCase()}`)?.columns ?? []))])].filter((c) => PERSONAL_COLUMN.test(c));
 }
 
 export const openFunction: Rule = {
@@ -370,15 +416,50 @@ export const openFunction: Rule = {
     if (!graph.isSupabase) return [];
     const out: Finding[] = [];
     const { functions, all } = sqlFunctions(graph);
+    const tables = tableColumns(graph);
     for (const [key, fn] of functions) {
       if (!fn.definer || fn.trigger || key.includes('.')) continue;
       const change = /\b(update\s+(?!set\b)[\w."]+\s+(?:as\s+\w+\s+|\w+\s+)?set|delete\s+from|insert\s+into)\b/i.exec(fn.body);
-      if (!change) continue;
+      const shown = change ? [] : handsOut(fn, tables);
+      if (!change && !shown.length) continue;
       // A token, code or key in the parameters is a proof of its own.
-      if (CALLER.test(fn.body) || /\b\w*(?:token|code|secret|key|signature)\w*\s+\w/i.test(fn.params)) continue;
-      if ([...fn.body.matchAll(/\b(?:public\.)?(\w+)\s*\(/g)].some((c) => CALLER.test(functions.get(c[1]!.toLowerCase())?.body ?? ''))) continue;
+      if (/\b\w*(?:token|code|secret|key|signature)\w*\s+\w/i.test(fn.params)) continue;
+      const asks = CALLER.test(fn.body) || [...fn.body.matchAll(/\b(?:public\.)?(\w+)\s*\(/g)].some((c) => CALLER.test(functions.get(c[1]!.toLowerCase())?.body ?? ''));
+      const backwards = BACKWARDS.exec(fn.body);
+      const wrongWay = backwards && !REFUSES_STRANGERS.test(fn.body) ? backwards.index : undefined;
+      const skipped = wrongWay === undefined ? skippedForStrangers(fn.body, functions) : undefined;
+      if (asks && wrongWay === undefined && !skipped) continue;
       if (new RegExp(`\\brevoke\\b[^;]*\\bon\\s+function\\s+(?:public\\.)?"?${key}"?\\b`, 'i').test(all) || /\brevoke\b[^;]*\bon\s+all\s+functions\s+in\s+schema\s+public\b/i.test(all)) continue;
       if (new RegExp(`\\bdrop\\s+function\\s+(?:if\\s+exists\\s+)?(?:public\\.)?"?${key}"?\\b(?![\\s\\S]*\\bfunction\\s+(?:public\\.)?"?${key}"?\\s*\\()`, 'i').test(all)) continue;
+      if (wrongWay !== undefined || skipped) {
+        const at = fn.bodyLine + fn.body.slice(0, wrongWay ?? skipped!.at).split('\n').length - 1;
+        const does = change ? (/^delete/i.test(change[1]!) ? 'deletes' : 'changes') : 'returns';
+        out.push(
+          finding(
+            this,
+            fn.file,
+            at,
+            wrongWay !== undefined
+              ? `The check in ${key}() is the wrong way round: it refuses people who are signed in and lets everybody else through, and then it ${does} data past every policy.`
+              : `The check in ${key}() does nothing for people who are not signed in. For them ${skipped!.what} is NULL, a comparison with NULL is never true, and so nothing is raised. After it, the function ${does} data past every policy.`,
+            "Refuse strangers first: `if auth.uid() is null then raise exception 'not signed in'; end if;`, and compare with `is distinct from` instead of `<>`, which treats NULL as a value.",
+            wrongWay !== undefined ? 'critical' : 'high',
+          ),
+        );
+        continue;
+      }
+      if (!change) {
+        out.push(
+          finding(
+            this,
+            fn.file,
+            fn.line,
+            `Anyone with the public anon key can call ${key}() and get ${shown.slice(0, 3).join(', ')} of other people, past every row-level security policy.`,
+            `Return only the rows of the caller (\`where user_id = auth.uid()\`), leave these columns out, or close it: \`revoke execute on function public.${key} from public, anon, authenticated;\`.`,
+          ),
+        );
+        continue;
+      }
       const counter = /^\s*(?:begin)?\s*update\s+[\w."]+\s+set\s+(\w+)\s*=\s*(?:coalesce\(\s*)?\w*\.?\1[^;]*\+\s*1\b[^;]*;\s*(?:end;?)?\s*$/i.test(fn.body);
       out.push(
         finding(

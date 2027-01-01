@@ -2,10 +2,13 @@
 import path from 'node:path';
 import type { ProjectGraph } from '../graph.js';
 import type { Finding, RouteFact } from '../types.js';
+import { openFunctions } from './cloudfn.js';
 import { gatesOf } from './gates.js';
-import { exitsOutsideDev, insideDevBlock, joinPath, mountChains } from './mounts.js';
+import { exitsOutsideDev, insideDevBlock, joinPath, mountChains, refusesOutsideDev } from './mounts.js';
+import { definitions, reaches } from './reach.js';
 import { finding, type Rule } from './rule.js';
 import { flowOf, type Unit } from './taint.js';
+import { CHECKS_CALLER, CORS_HEADERS, unknownGuard, weakChecks } from './weakcheck.js';
 
 export const JS_AUTH_SIGNAL =
   /\b(getUser|getSession|getServerSession|unstable_getServerSession|auth\s*\(|auth\.protect|currentUser|getAuth|requireAuth|requireUser|requireAdmin|requireRole|requireSession|withAuth|withApiAuthRequired|withPageAuthRequired|verifyToken|verifyJwt|verifyIdToken|jwtVerify|jwt\.verify|getToken|validateRequest|getKindeServerSession|getUserFromRequest|getCurrentUser|authenticate|isAuthenticated|ensureAuth|checkAuth|assertAuth|isAdmin|assertAdmin|checkAdmin|ensureAdmin|getClaims|authorization|x-api-key|CRON_SECRET|clerkMiddleware|authMiddleware|updateSession|protect\s*\(|passport\.|session\.user|req\.user|req\.auth(?:User|Account)?\b|req\.(?:account|currentUser|member|principal)\b|request\.user|ctx\.user|locals\.user)/i;
@@ -16,13 +19,13 @@ export const PY_AUTH_SIGNAL =
 /** Callable functions get the caller in `request.auth` (or `context.auth`). */
 const FIREBASE_SIGNAL = new RegExp(`${JS_AUTH_SIGNAL.source}|\\b(?:request|req|context|ctx)\\s*\\??\\.\\s*auth\\b|\\{[^{}]*\\bauth\\b[^{}]*\\}\\s*\\)\\s*=>`, 'i');
 
-const JS_DB_WRITE =
-  /\.(insert|update|upsert|delete|remove|destroy|createMany|updateMany|deleteMany|save|rpc)\s*\(|\.(create)\s*\(\s*\{|\b(INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM)\b|\b(writeFile|unlink|rm)\s*\(/i;
+export const JS_DB_WRITE =
+  /\.(insert|update|upsert|delete|remove|destroy|createMany|updateMany|deleteMany|save|rpc|(?:update|delete|insert|replace)One|insertMany|bulkWrite|bulkCreate|findByIdAnd(?:Update|Delete|Remove)|findOneAnd(?:Update|Delete|Replace|Remove))\s*\(|\.(create)\s*\(\s*\{|\b(INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM)\b|\b(writeFile|unlink|rm)\s*\(/i;
 
-const PY_DB_WRITE =
+export const PY_DB_WRITE =
   /session\.(add|commit|delete|merge|execute)|db\.(add|commit|delete|execute|insert|update)|objects\.(create|update|bulk_create|get_or_create|update_or_create)|\.(save|delete)\(\)|\.(insert_one|insert_many|update_one|update_many|delete_one|delete_many|replace_one)\(|\.table\([^)]*\)\.(insert|update|upsert|delete)|\b(INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM)\b/i;
 
-const WEBHOOK_VERIFY = /constructEvent|verifySignature|verifyWebhook|webhooks?\.verify|timingSafeEqual|compare_digest|createHmac|hmac\.new|svix|new\s+Webhook\s*\(|validateRequest|verify_webhook|construct_event|x-hub-signature|x-signature|signature/i;
+export const WEBHOOK_VERIFY = /constructEvent|verifySignature|verifyWebhook|webhooks?\.verify|timingSafeEqual|compare_digest|createHmac|hmac\.new|svix|new\s+Webhook\s*\(|validateRequest|verify_webhook|construct_event|x-hub-signature|x-signature|signature/i;
 
 /** `if (!hookGate(req, res)) return`, `if (webhookRejected(req)) return res.status(401)`: checked by a function of the project's own. */
 const WEBHOOK_CHECK = /\bif\s*\(\s*!?\s*(?:\(?\s*await\s+)?[\w$.]*(?:gate|verif|valid|reject|check|auth|sign|secret|guard|allow|trust)[\w$]*\s*\(\s*(?:req|request|c|ctx)\b[^\n]*\breturn\b/i;
@@ -30,16 +33,16 @@ const WEBHOOK_CHECK = /\bif\s*\(\s*!?\s*(?:\(?\s*await\s+)?[\w$.]*(?:gate|verif|
 /** Responses that turn a visitor away. */
 const DENIES = /redirect|rewrite|notFound|unauthorized|forbidden|protect|\b40[13]\b|\bthrow\b|require[A-Z]/;
 
-const JS_DB_READ = /\.(findMany|findUnique|findFirst|select|query|execute|selectFrom|aggregate)\s*(?:<[^>]*>)?\(|\bSELECT\s/i;
-const PY_DB_READ = /\.query\b|\bselect\(|\.objects\.|\.table\(|\.execute\(/;
+export const JS_DB_READ = /\.(findMany|findUnique|findFirst|select|query|execute|selectFrom|aggregate)\s*(?:<[^>]*>)?\(|\bSELECT\s/i;
+export const PY_DB_READ = /\.query\b|\bselect\(|\.objects\.|\.table\(|\.execute\(/;
 /** Columns about a person that a public endpoint should not hand out. */
-const PERSONAL = /\b(?:(?:\w+_)?e_?mail|\w+Email|phone(?:_?number)?|date_of_birth|birth_?date|dateOfBirth|dob|(?:home|shipping|billing|street)_?address|ssn|passport\w*|salary|password_?hash|resume_?url)\b/i;
-const PERSON_TABLE = /\.(?:users?|customers?|patients?|employees?|contacts?)\s*\.\s*find(?:Many|First)\b|\b(?:User|Customer|Patient|Employee|Contact)\.(?:query|objects)\b|\bselect\(\s*(?:User|Customer|Patient|Employee|Contact)\b/;
-const EXPORT_PATH = /(^|[/_-])export([/_.-]|$)/i;
+export const PERSONAL = /\b(?:(?:\w+_)?e_?mail|\w+Email|phone(?:_?number)?|date_of_birth|birth_?date|dateOfBirth|dob|(?:home|shipping|billing|street)_?address|ssn|passport\w*|salary|password_?hash|resume_?url)\b/i;
+export const PERSON_TABLE = /\.(?:users?|customers?|patients?|employees?|contacts?)\s*\.\s*find(?:Many|First)\b|\b(?:User|Customer|Patient|Employee|Contact)\.(?:query|objects)\b|\bselect\(\s*(?:User|Customer|Patient|Employee|Contact)\b/;
+export const EXPORT_PATH = /(^|[/_-])export([/_.-]|$)/i;
 /** The link itself proves who is asking: a one-time token, a code or a signature. */
-const CAPABILITY = /\b(\w*token\w*|signature|secret|otp|code)\b/i;
+export const CAPABILITY = /\b(\w*token\w*|signature|secret|otp|code)\b/i;
 /** Work that costs money or reaches other people. */
-const COSTLY = /\bfetch\s*\(|\baxios\b|openai|anthropic|\bgenerateText\b|\bstreamText\b|\bresend\b|sendgrid|twilio|\bsend_?(?:mail|email|sms|message)\w*\s*\(|\.emails\.send|\bhttpx\.|\brequests\.(?:post|get)\(/i;
+export const COSTLY = /\bfetch\s*\(|\baxios\b|openai|anthropic|\bgenerateText\b|\bstreamText\b|\bresend\b|sendgrid|twilio|\bsend_?(?:mail|email|sms|message)\w*\s*\(|\.emails\.send|\bhttpx\.|\brequests\.(?:post|get)\(/i;
 
 const ADMIN_SEGMENT = /^(admin|_admin|administrator|internal|staff|superadmin|super-admin|backoffice|back-office|ops)$/i;
 const PUBLIC_PATH = /(^|\/)(auth|login|logout|signin|sign-in|signout|sign-out|signup|sign-up|register|callback|oauth|health|healthz|status|ping|og|sitemap|robots|contact|newsletter|subscribe|unsubscribe|waitlist|public|forgot-password|reset-password|verify|verify-email|track|analytics|feedback|trpc)(\/|$|\.)/i;
@@ -79,6 +82,7 @@ const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE', 'ALL']);
 
 /** Middleware (Next.js middleware.ts / proxy.ts) that performs auth, with the paths it covers. */
 export interface NextMiddleware {
+  file: string;
   baseDir: string; // directory the app lives in ('' for root)
   matchers: string[] | null; // null: runs on every path
 }
@@ -97,7 +101,7 @@ export function findNextMiddleware(graph: ProjectGraph, signal: RegExp = JS_AUTH
     }
     const matcherBlock = /matcher\s*:\s*(\[[\s\S]*?\]|'[^']*'|"[^"]*"|`[^`]*`)/.exec(text);
     const matchers = matcherBlock ? [...matcherBlock[1]!.matchAll(/['"`]([^'"`]+)['"`]/g)].map((x) => x[1]!) : null;
-    out.push({ baseDir: m[1] ?? '', matchers });
+    out.push({ file: rel, baseDir: m[1] ?? '', matchers });
   }
   return out;
 }
@@ -121,26 +125,38 @@ export function middlewareCovers(mws: NextMiddleware[], fileRel: string, routePa
   });
 }
 
+/** Code of a file, or of some of its lines, with the comments blanked out. */
+export const codeOf = (graph: ProjectGraph, rel: string, line = 1, endLine = Infinity): string => flowOf(graph).linesOf(rel).slice(line - 1, endLine).join('\n');
+
 /** Does code call a helper or use a decorator (from the same file, or imported from a local one) whose body matches? */
-export function helperMatches(graph: ProjectGraph, fileRel: string, body: string, signal: RegExp): boolean {
+/** Is Next.js middleware the only thing that checks who calls this? */
+export function onlyMiddleware(graph: ProjectGraph, c: RouteCheck): boolean {
+  if (!c.middleware.length || c.devOnly || JS_AUTH_SIGNAL.test(c.body) || helperMatches(graph, c.file, c.body, JS_AUTH_SIGNAL)) return false;
+  for (let dir = path.posix.dirname(c.file); ; dir = path.posix.dirname(dir)) {
+    if (['tsx', 'jsx', 'js'].some((e) => graph.files.has(`${dir}/layout.${e}`) && JS_AUTH_SIGNAL.test(graph.read(`${dir}/layout.${e}`)))) return false;
+    if (dir === '.' || dir === '/') return true;
+  }
+}
+
+export function helperMatches(graph: ProjectGraph, fileRel: string, body: string, signal: Pick<RegExp, 'test'>): boolean {
   const f = graph.files.get(fileRel);
   if (!f) return false;
   const called = new Set([...body.matchAll(/\b([A-Za-z_$][\w$]*)\s*(?:<[^<>()]*>)?\(|^\s*@([A-Za-z_]\w*)\s*$/gm)].map((m) => (m[1] ?? m[2])!));
   for (const name of called) {
     const local = f.facts.symbols.find((s) => s.name === name && s.kind === 'function');
-    if (local && signal.test(graph.slice(fileRel, local.line, local.endLine))) return true;
+    if (local && signal.test(codeOf(graph, fileRel, local.line, local.endLine))) return true;
     const imp = f.facts.imports.find((i) => i.names.includes(name));
     if (!imp) continue;
     const res = graph.resolve(fileRel, imp);
     if (!res.target) continue;
     const target = graph.files.get(res.target);
     const sym = target?.facts.symbols.find((s) => s.name === name);
-    if (sym && signal.test(graph.slice(res.target, sym.line, sym.endLine))) return true;
+    if (sym && signal.test(codeOf(graph, res.target, sym.line, sym.endLine))) return true;
   }
   return false;
 }
 
-function layoutsAbove(graph: ProjectGraph, pageRel: string): string[] {
+export function layoutsAbove(graph: ProjectGraph, pageRel: string): string[] {
   const out: string[] = [];
   let dir = path.posix.dirname(pageRel);
   while (dir && dir !== '.') {
@@ -184,6 +200,12 @@ export interface RouteCheck {
   devOnly: boolean;
   file: string;
   isProtected: boolean;
+  /** Protected by something outside its own code: a guard, a gate, middleware, a layout. */
+  elsewhere: boolean;
+  /** Next.js middleware that covers this path. */
+  middleware: string[];
+  /** A Supabase function with nothing but the check of the gateway, which the public key passes. */
+  gatewayOnly: boolean;
   maybeMounted: boolean;
   writes: boolean;
   body: string;
@@ -210,6 +232,27 @@ export function allRoutes(graph: ProjectGraph): RouteCheck[] {
   return checks;
 }
 
+const devGates = new WeakMap<ProjectGraph, Map<string, boolean>>();
+
+/** `if (!devLoginAllowed(req)) return res.status(404)…`, or a middleware that does this. */
+function devGate(graph: ProjectGraph, body: string, guards: string[]): boolean {
+  const names = [...body.slice(0, 1200).matchAll(/\bif\s*\(?\s*(?:!|not\b)\s*(?:await\s+)?(?:[\w$]+\.)*([\w$]+)\s*\([^()\n]*\)\s*\)?\s*:?\s*(?:\{\s*)?(?:return|throw|raise|abort)\b/g)].map((m) => m[1]!);
+  for (const g of guards) {
+    const name = /^(?:[\w$]+\.)*([\w$]+)$/.exec(g.trim())?.[1];
+    if (name) names.push(name);
+  }
+  return names.some((n) => {
+    let dev = devGates.get(graph)?.get(n);
+    if (dev === undefined) {
+      const defs = definitions(graph, n);
+      dev = defs.length > 0 && defs.every((d) => refusesOutsideDev(d.text));
+      if (!devGates.has(graph)) devGates.set(graph, new Map());
+      devGates.get(graph)!.set(n, dev);
+    }
+    return dev;
+  });
+}
+
 function computeRoutes(graph: ProjectGraph): RouteCheck[] {
   const mws = graph.isNext ? findNextMiddleware(graph) : [];
   const projectUsesAuthMiddleware = [...graph.files.values()].some((f) =>
@@ -230,23 +273,24 @@ function computeRoutes(graph: ProjectGraph): RouteCheck[] {
       const isPy = f.lang === 'py';
       const signal = isPy ? PY_AUTH_SIGNAL : route.framework === 'firebase-fn' ? FIREBASE_SIGNAL : JS_AUTH_SIGNAL;
       const whole = route.framework === 'next-pages' || route.framework === 'next-page';
-      const body = route.framework === 'next-page' ? pageOnly(graph.read(rel)) : whole ? graph.read(rel) : graph.slice(rel, route.line, route.endLine);
+      // Without comments: `// TODO: add auth` protects nothing.
+      const body = (route.framework === 'next-page' ? pageOnly(codeOf(graph, rel)) : whole ? codeOf(graph, rel) : codeOf(graph, rel, route.line, route.endLine)).replace(CORS_HEADERS, (s) => s.replace(/[^\n]/g, ' '));
       const guarding = chains.map((c) => {
         const full = joinPath(c.prefix, route.path);
         return c.guards.filter((g) => !g.under || full === g.under || full.startsWith(`${g.under}/`));
       });
-      // `app.post(path, requireClient(async (req, res) => …))`
-      const wrapper = isPy ? undefined : /^[^(]*\([^,]*,(?:[^,()]*,)*\s*([\w$]+)\s*\(\s*(?:async\b|\(|function\b)/.exec(body)?.[1];
-      let isProtected =
-        signal.test(body) ||
+      // `app.post(path, requireClient(async (req, res) => …))`, `app.get(path, Client.requireClient(orders(ctx)))`
+      const wrapper = isPy ? undefined : /^[^(]*\([^,]*,(?:[^,()]*,)*\s*(?:[\w$]+\.)*([\w$]+)\s*\(/.exec(body)?.[1];
+      const own = signal.test(body) || helperMatches(graph, rel, body, signal) || unknownGuard(graph, rel, body) || reaches(graph, rel, isPy ? body.replace(/\b(?:Depends|Security)\(\s*([\w.]+)/g, '$1()') : body, CHECKS_CALLER);
+      const guarded =
         (!!wrapper && gates.guardName(wrapper, signal)) ||
-        route.guards.some((g) => (isPy ? signal.test(g) : guardChecks(rel, g, signal))) ||
-        helperMatches(graph, rel, body, signal) ||
+        (!isPy && route.guards.some((g) => guardChecks(rel, g, signal))) ||
         guarding.every((gs) => gs.some((g) => guardChecks(g.file, g.text, signal))) ||
-        (isPy && !!aliases?.test(route.guards[0] ?? '')) ||
-        (route.framework === 'supabase-fn' && !edgeFunctionIsOpen(graph, rel, route.path.slice(1)));
-
-      if (!isProtected && route.framework.startsWith('next')) isProtected = middlewareCovers(mws, rel, route.path);
+        (isPy && !!aliases?.test(route.guards[0] ?? ''));
+      const middleware = route.framework.startsWith('next') ? mws.filter((m) => middlewareCovers([m], rel, route.path)).map((m) => m.file) : [];
+      const gateway = route.framework === 'supabase-fn' && !edgeFunctionIsOpen(graph, rel, route.path.slice(1));
+      let isProtected = own || guarded || (isPy && route.guards.some((g) => signal.test(g))) || gateway || middleware.length > 0;
+      const gatewayOnly = gateway && !own && !guarded;
       if (!isProtected && route.framework === 'next-page') isProtected = layoutsAbove(graph, rel).some((l) => JS_AUTH_SIGNAL.test(graph.read(l)) && DENIES.test(graph.read(l)));
       let maybeMounted = false;
       if (!isProtected && route.framework === 'express') {
@@ -266,13 +310,20 @@ function computeRoutes(graph: ProjectGraph): RouteCheck[] {
         // Router- or app-wide dependencies, or Flask before_request hooks.
         isProtected = /(APIRouter|FastAPI)\([^)]*dependencies\s*=/.test(text) || (/before_(app_)?request/.test(text) && PY_AUTH_SIGNAL.test(text));
       }
+      let elsewhere = guarded || middleware.length > 0 || (isProtected && !own);
+      if (!elsewhere && route.framework === 'next-page') elsewhere = layoutsAbove(graph, rel).some((l) => JS_AUTH_SIGNAL.test(codeOf(graph, l)) && DENIES.test(codeOf(graph, l)));
+      if (!elsewhere && route.framework === 'express') elsewhere = f.facts.routes.some((r) => r.isMiddleware && r.line < route.line && r.guards.some((g) => guardChecks(rel, g, signal))) || (!mounted && gates.covers(rel, route.method, route.path || '/'));
+      if (!elsewhere && isPy) elsewhere = /(APIRouter|FastAPI)\([^)]*dependencies\s*=|before_(app_)?request/.test(codeOf(graph, rel));
       out.push({
         route,
         path: chains[0]!.prefix ? joinPath(chains[0]!.prefix, route.path) : route.path || '/',
         mountGuards: guarding.flatMap((gs) => gs.map((g) => g.text)),
-        devOnly: chains.every((c) => c.devOnly) || exitsOutsideDev(body) || insideDevBlock(graph.lines(rel), route.line),
+        devOnly: chains.every((c) => c.devOnly) || exitsOutsideDev(body) || insideDevBlock(graph.lines(rel), route.line) || devGate(graph, body, route.guards),
         file: rel,
         isProtected,
+        elsewhere,
+        middleware,
+        gatewayOnly,
         maybeMounted,
         writes: (isPy ? PY_DB_WRITE : JS_DB_WRITE).test(body),
         body,
@@ -289,8 +340,9 @@ export const authMissing: Rule = {
   title: 'Route or admin page with no authentication check',
   description: 'Admin pages, API routes that change data, and server actions that anyone on the internet can call.',
   run({ graph }) {
-    const out: Finding[] = [];
-    for (const c of checkRoutes(graph)) {
+    const checks = checkRoutes(graph);
+    const out: Finding[] = [...weakChecks(this, graph, checks), ...openFunctions(this, graph)];
+    for (const c of checks) {
       const { route, file } = c;
       if (c.isProtected || c.devOnly || isWebhookPath(c.path)) continue;
       // Reads the signature of the sender: a webhook under another name.
@@ -366,7 +418,7 @@ export const authMissing: Rule = {
       if (!f.facts.directives.includes('use server')) continue;
       for (const s of f.facts.symbols) {
         if (!s.exported || s.kind !== 'function') continue;
-        const body = graph.slice(rel, s.line, s.endLine);
+        const body = codeOf(graph, rel, s.line, s.endLine);
         if (!JS_DB_WRITE.test(body) || SIGNED_OUT_ACTION.test(s.name) || (TOKEN_ACTION.test(s.name) && CAPABILITY.test(body))) continue;
         if (JS_AUTH_SIGNAL.test(body) || helperMatches(graph, rel, body, JS_AUTH_SIGNAL)) continue;
         out.push(

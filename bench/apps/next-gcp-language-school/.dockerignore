@@ -1,0 +1,11 @@
+.git
+.github
+.next
+node_modules
+functions
+infra
+.env
+.env.local
+gha-creds-*.json
+docker-compose.yml
+README.md

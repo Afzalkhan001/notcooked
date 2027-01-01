@@ -261,7 +261,8 @@ function toEvents(kind: string | undefined, b: Json, line: number, sql: string):
       const targets = all ? strings(b.objects).map((s) => ({ schema: s, name: '*' })) : (b.objects ?? []).map((o: Json) => relName(o?.RangeVar));
       const privileges = (b.privileges ?? []).map((p: Json) => p?.AccessPriv);
       const columns = privileges.filter((p: Json) => p?.priv_name === 'update').flatMap((p: Json) => strings(p.cols));
-      return [...new Set<string>(targets.map((t: Json) => t.schema))].map((schema) => ({ type: 'grant' as const, schema, names: targets.filter((t: Json) => t.schema === schema).map((t: Json) => t.name), grant: !!b.is_grant, privileges: privileges.length ? privileges.map((p: Json) => p?.priv_name ?? 'all') : ['all'], columns, roles: roleNames(b.grantees), line }));
+      const readColumns = privileges.filter((p: Json) => p?.priv_name === 'select').flatMap((p: Json) => strings(p.cols));
+      return [...new Set<string>(targets.map((t: Json) => t.schema))].map((schema) => ({ type: 'grant' as const, schema, names: targets.filter((t: Json) => t.schema === schema).map((t: Json) => t.name), grant: !!b.is_grant, privileges: privileges.length ? privileges.map((p: Json) => p?.priv_name ?? 'all') : ['all'], columns, ...(readColumns.length ? { readColumns } : {}), roles: roleNames(b.grantees), line }));
     }
     case 'AlterTableStmt': {
       if (b.objtype === 'OBJECT_VIEW') {
@@ -306,6 +307,7 @@ function toEvents(kind: string | undefined, b: Json, line: number, sql: string):
           table: t.name,
           name: b.policy_name ?? '?',
           cmd: b.cmd_name ?? 'all',
+          ...(b.permissive ? {} : { restrictive: true }),
           roles: roles.length ? roles : ['public'],
           usingTrue: isTrueConst(b.qual),
           checkTrue: isTrueConst(b.with_check),

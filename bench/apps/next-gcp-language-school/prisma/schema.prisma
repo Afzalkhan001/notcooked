@@ -1,0 +1,172 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  STUDENT
+  TEACHER
+  STAFF
+}
+
+enum BookingStatus {
+  BOOKED
+  ATTENDED
+}
+
+enum PurchaseStatus {
+  PENDING
+  PAID
+}
+
+model User {
+  id           String          @id @default(cuid())
+  email        String          @unique
+  name         String
+  passwordHash String?
+  role         Role            @default(STUDENT)
+  credits      Int             @default(0)
+  createdAt    DateTime        @default(now())
+  teacher      Teacher?
+  sessions     Session[]
+  resets       PasswordReset[]
+  bookings     Booking[]
+  homework     Homework[]
+  purchases    Purchase[]
+  certificates Certificate[]
+}
+
+model Teacher {
+  id          String    @id @default(cuid())
+  userId      String    @unique
+  bio         String    @default("")
+  calendarUrl String?
+  busy        Json      @default("[]")
+  syncedAt    DateTime?
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lessons     Lesson[]
+}
+
+model Lesson {
+  id            String    @id @default(cuid())
+  title         String
+  language      String
+  level         String
+  description   String
+  startsAt      DateTime
+  minutes       Int
+  seatsLeft     Int
+  creditCost    Int
+  notes         String    @default("")
+  notesPasscode String    @default("")
+  materialKey   String?
+  recordingKey  String?
+  teacherId     String
+  teacher       Teacher   @relation(fields: [teacherId], references: [id])
+  bookings      Booking[]
+
+  @@index([startsAt])
+}
+
+model Booking {
+  id          String        @id @default(cuid())
+  lessonId    String
+  userId      String
+  status      BookingStatus @default(BOOKED)
+  creditsPaid Int
+  createdAt   DateTime      @default(now())
+  lesson      Lesson        @relation(fields: [lessonId], references: [id])
+  user        User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  homework    Homework[]
+
+  @@unique([lessonId, userId])
+  @@index([userId, status])
+}
+
+model Homework {
+  id        String   @id @default(cuid())
+  bookingId String
+  userId    String
+  objectKey String
+  fileName  String
+  createdAt DateTime @default(now())
+  booking   Booking  @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  tokenHash String   @unique
+  userId    String
+  expiresAt DateTime
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model PasswordReset {
+  id        String    @id @default(cuid())
+  userId    String
+  codeHash  String
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Purchase {
+  id          String         @id @default(cuid())
+  userId      String
+  packId      String
+  credits     Int
+  amountCents Int
+  status      PurchaseStatus @default(PENDING)
+  providerRef String?
+  createdAt   DateTime       @default(now())
+  user        User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model GiftCode {
+  id        String   @id @default(cuid())
+  code      String   @unique
+  credits   Int
+  usesLeft  Int
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+}
+
+model Certificate {
+  id       String   @id @default(cuid())
+  code     String   @unique
+  userId   String
+  language String
+  level    String
+  issuedAt DateTime @default(now())
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Company {
+  id         String             @id @default(cuid())
+  name       String
+  enrolments CompanyEnrolment[]
+}
+
+model CompanyEnrolment {
+  id         String    @id @default(cuid())
+  companyId  String
+  email      String
+  credits    Int
+  creditedAt DateTime?
+  createdAt  DateTime  @default(now())
+  company    Company   @relation(fields: [companyId], references: [id])
+
+  @@unique([companyId, email])
+}
+
+model RateLimit {
+  key     String   @id
+  hits    Int
+  resetAt DateTime @db.Timestamptz(3)
+}

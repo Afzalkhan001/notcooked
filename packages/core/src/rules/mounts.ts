@@ -26,21 +26,29 @@ interface Mount {
 // Development-only code
 // ---------------------------------------------------------------------------
 
-const ENV_NAME = String.raw`(?:NODE_ENV|VERCEL_ENV|APP_ENV|FLASK_ENV|\bENV(?:IRONMENT)?\b|\b(?:config|settings|app|env)\.(?:env|environment|debug|node_?env)\b|import\.meta\.env\.(?:DEV|PROD)|__DEV__|\bis_?(?:dev|prod|local)\w*)`;
+const ENV_NAME = String.raw`(?:\b\w*_ENV(?:IRONMENT)?\b|(?<![.\w])ENV(?:IRONMENT)?\b(?!\s*\.)|\b(?:config|settings|app|env)\.(?:env|environment|debug|mode|stage|node_?env)\b|import\.meta\.env\.(?:DEV|PROD)|__DEV__|\bis_?(?:dev|prod|local)\w*)`;
 const ENV_CHECK = new RegExp(String.raw`(?:\bif\b|&&|\?)[^\n]*${ENV_NAME}|${ENV_NAME}[^\n]*(?:&&|\?)`, 'i');
 const ONLY_IN_PRODUCTION = /[^!]={2,3}\s*['"]prod/i;
 /** A handler that gives up early outside development. */
 const EARLY_EXIT = new RegExp(String.raw`\bif\b[^\n]*${ENV_NAME}[^\n]*(?:\n[^\n]*){0,2}?\b(?:return|throw|raise|abort|notFound|40[134])\b`, 'i');
 
+/** Only code that names the environment can depend on it. This test is cheap; the patterns above are slow on minified lines. */
+const NAMES_ENV = new RegExp(ENV_NAME, 'i');
 const indentOf = (s: string) => /^\s*/.exec(s)![0].length;
 
 export function exitsOutsideDev(body: string): boolean {
-  return EARLY_EXIT.test(body);
+  return NAMES_ENV.test(body) && EARLY_EXIT.test(body.length > 50_000 ? body.slice(0, 50_000) : body);
+}
+
+const ONLY_DEV = new RegExp(String.raw`${ENV_NAME}[^\n]*(?:!==?\s*['"]prod|={2,3}\s*['"](?:dev|test|local))|import\.meta\.env\.DEV|!\s*(?:[\w$]+\.)*is_?prod`, 'i');
+/** Is this a function that says yes only during development? */
+export function refusesOutsideDev(text: string): boolean {
+  return ONLY_DEV.test(text) && !/\|\|/.test(ONLY_DEV.exec(text)![0]);
 }
 
 /** Is this line inside `if (NODE_ENV !== 'production') { … }` or similar? */
 export function insideDevBlock(lines: string[], line: number): boolean {
-  const isCheck = (s: string) => ENV_CHECK.test(s) && !ONLY_IN_PRODUCTION.test(s);
+  const isCheck = (s: string) => s.length < 2000 && NAMES_ENV.test(s) && ENV_CHECK.test(s) && !ONLY_IN_PRODUCTION.test(s);
   const own = lines[line - 1] ?? '';
   if (isCheck(own)) return true;
   let indent = indentOf(own);

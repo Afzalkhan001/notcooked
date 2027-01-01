@@ -17,6 +17,11 @@
       "line": 57
     },
     {
+      "rule": "double-spend",
+      "file": "app/routers/billing.py",
+      "line": 87
+    },
+    {
       "rule": "data-wipe",
       "file": "app/main.py",
       "line": 23

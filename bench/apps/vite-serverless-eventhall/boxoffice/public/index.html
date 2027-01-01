@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Marlowe box office</title>
+    <link rel="stylesheet" href="/public/till.css" />
+    <script type="module" src="/public/till.js"></script>
+  </head>
+  <body>
+    <header>
+      <h1>Box office</h1>
+      <p id="who"></p>
+      <button id="sign-out" type="button" hidden>Sign out</button>
+    </header>
+    <p id="message" role="status"></p>
+
+    <form id="login" hidden>
+      <h2>Sign in</h2>
+      <label>E-mail <input name="email" type="email" autocomplete="username" required /></label>
+      <label>Password <input name="password" type="password" autocomplete="current-password" required /></label>
+      <button>Sign in</button>
+      <button id="forgot" type="button">Forgot password</button>
+    </form>
+
+    <form id="reset" hidden>
+      <h2>Choose a new password</h2>
+      <label>New password <input name="password" type="password" minlength="10" autocomplete="new-password" required /></label>
+      <button>Save</button>
+    </form>
+
+    <main id="till" hidden>
+      <form id="sale">
+        <h2>Sell tickets</h2>
+        <label>Event <select name="allocationId" required></select></label>
+        <label>Seats <input name="seats" type="number" min="1" max="20" value="1" required /></label>
+        <label>Name <input name="guestName" maxlength="80" required /></label>
+        <label>E-mail for the receipt <input name="email" type="email" /></label>
+        <label>Payment
+          <select name="payment">
+            <option value="card">Card</option>
+            <option value="cash">Cash</option>
+          </select>
+        </label>
+        <button>Sell</button>
+      </form>
+
+      <section>
+        <form id="search">
+          <h2>Find a sale</h2>
+          <label>Name <input name="q" type="search" /></label>
+          <button>Search</button>
+        </form>
+        <ul id="results"></ul>
+      </section>
+
+      <section id="reports" hidden>
+        <h2>Today</h2>
+        <ul id="totals"></ul>
+        <button id="close-day" type="button">Close the day</button>
+      </section>
+    </main>
+  </body>
+</html>

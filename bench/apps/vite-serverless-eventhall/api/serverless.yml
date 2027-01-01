@@ -1,0 +1,312 @@
+service: marlowe-api
+frameworkVersion: "4"
+
+build:
+  esbuild:
+    bundle: true
+    minify: false
+    sourcemap: true
+    external:
+      - sharp
+
+provider:
+  name: aws
+  runtime: nodejs22.x
+  architecture: arm64
+  region: eu-west-1
+  stage: ${opt:stage, 'prod'}
+  memorySize: 512
+  timeout: 15
+  logRetentionInDays: 30
+  environment:
+    EVENTS_TABLE: !Ref EventsTable
+    REVIEWS_TABLE: !Ref ReviewsTable
+    ORDERS_TABLE: !Ref OrdersTable
+    VOUCHERS_TABLE: !Ref VouchersTable
+    LOYALTY_TABLE: !Ref LoyaltyTable
+    LOOKUPS_TABLE: !Ref LookupsTable
+    LIMITS_TABLE: !Ref LimitsTable
+    POSTERS_BUCKET: marlowe-posters-${sls:stage}
+    DOCUMENTS_BUCKET: !Ref DocumentsBucket
+    EXPORTS_BUCKET: !Ref ExportsBucket
+    MAIL_QUEUE_URL: !Ref MailQueue
+    MAIL_FROM: Marlowe Halls <tickets@marlowehalls.example>
+    MAIL_CONFIGURATION_SET: !Ref MailConfigurationSet
+    SITE_URL: https://www.marlowehalls.example
+    PAYMENTS_URL: https://api.paylane.example/v1
+    PAYMENTS_SECRET_KEY: ${ssm:/marlowe/${sls:stage}/payments-secret-key}
+    PAYMENTS_WEBHOOK_SECRET: ${ssm:/marlowe/${sls:stage}/payments-webhook-secret}
+  s3:
+    posters:
+      name: marlowe-posters-${sls:stage}
+      publicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        IgnorePublicAcls: true
+        BlockPublicPolicy: false
+        RestrictPublicBuckets: false
+      corsConfiguration:
+        CorsRules:
+          - AllowedOrigins: [https://www.marlowehalls.example]
+            AllowedMethods: [PUT]
+            AllowedHeaders: [content-type]
+  iam:
+    deploymentRole: arn:aws:iam::${aws:accountId}:role/marlowe-cfn-exec
+    role:
+      statements:
+        - Effect: Allow
+          Action:
+            - dynamodb:GetItem
+            - dynamodb:PutItem
+            - dynamodb:UpdateItem
+            - dynamodb:DeleteItem
+            - dynamodb:Query
+            - dynamodb:Scan
+          Resource:
+            - !GetAtt EventsTable.Arn
+            - !GetAtt ReviewsTable.Arn
+            - !GetAtt OrdersTable.Arn
+            - !GetAtt VouchersTable.Arn
+            - !GetAtt LoyaltyTable.Arn
+            - !GetAtt LookupsTable.Arn
+            - !GetAtt LimitsTable.Arn
+            - !Join ["", [!GetAtt EventsTable.Arn, "/index/*"]]
+            - !Join ["", [!GetAtt OrdersTable.Arn, "/index/*"]]
+        - Effect: Allow
+          Action:
+            - s3:GetObject
+            - s3:PutObject
+            - s3:DeleteObject
+          Resource:
+            - arn:aws:s3:::marlowe-posters-${sls:stage}/*
+            - !Join ["", [!GetAtt DocumentsBucket.Arn, "/*"]]
+            - !Join ["", [!GetAtt ExportsBucket.Arn, "/*"]]
+        - Effect: Allow
+          Action: s3:ListBucket
+          Resource: !GetAtt DocumentsBucket.Arn
+        - Effect: Allow
+          Action: sqs:SendMessage
+          Resource: !GetAtt MailQueue.Arn
+        - Effect: Allow
+          Action: ses:SendEmail
+          Resource:
+            - arn:aws:ses:eu-west-1:${aws:accountId}:identity/marlowehalls.example
+            - arn:aws:ses:eu-west-1:${aws:accountId}:configuration-set/*
+        - Effect: Allow
+          Action: cloudwatch:PutMetricData
+          Resource: "*"
+  httpApi:
+    cors:
+      allowedOrigins:
+        - https://www.marlowehalls.example
+        - https://restaurants.marlowehalls.example
+      allowedHeaders:
+        - authorization
+        - content-type
+        - x-customer-id
+      allowedMethods: [GET, POST, PATCH, DELETE]
+    authorizers:
+      customers:
+        type: jwt
+        identitySource: $request.header.Authorization
+        issuerUrl: !Join ["", ["https://", !GetAtt UserPool.ProviderName]]
+        audience:
+          - !Ref WebClient
+
+functions:
+  listEvents:
+    handler: src/handlers/events.list
+    events:
+      - httpApi: GET /events
+  getEvent:
+    handler: src/handlers/events.get
+    events:
+      - httpApi: GET /events/{eventId}
+  listReviews:
+    handler: src/handlers/events.reviews
+    events:
+      - httpApi: GET /events/{eventId}/reviews
+  addReview:
+    handler: src/handlers/events.addReview
+    events:
+      - httpApi:
+          path: /events/{eventId}/reviews
+          method: post
+          authorizer: { name: customers }
+  guestList:
+    handler: src/handlers/guestList.handler
+    events:
+      - httpApi: GET /events/{eventId}/guests
+  createOrder:
+    handler: src/handlers/orders.create
+    events:
+      - httpApi:
+          path: /orders
+          method: post
+          authorizer: { name: customers }
+  checkoutOrder:
+    handler: src/handlers/orders.checkout
+    events:
+      - httpApi:
+          path: /orders/{orderId}/checkout
+          method: post
+          authorizer: { name: customers }
+  myOrders:
+    handler: src/handlers/orders.mine
+    events:
+      - httpApi:
+          path: /me/orders
+          method: get
+          authorizer: { name: customers }
+  buyVoucher:
+    handler: src/handlers/vouchers.buy
+    events:
+      - httpApi:
+          path: /vouchers
+          method: post
+          authorizer: { name: customers }
+  redeemVoucher:
+    handler: src/handlers/vouchers.redeem
+    events:
+      - httpApi:
+          path: /vouchers/redeem
+          method: post
+          authorizer: { name: customers }
+  listDocuments:
+    handler: src/handlers/documents.list
+    events:
+      - httpApi:
+          path: /me/documents
+          method: get
+          authorizer: { name: customers }
+  uploadDocument:
+    handler: src/handlers/documents.upload
+    events:
+      - httpApi:
+          path: /me/documents
+          method: post
+          authorizer: { name: customers }
+  documentLink:
+    handler: src/handlers/documents.link
+    events:
+      - httpApi:
+          path: /me/documents/link
+          method: get
+          authorizer: { name: customers }
+  removeDocument:
+    handler: src/handlers/documents.remove
+    events:
+      - httpApi:
+          path: /me/documents
+          method: delete
+          authorizer: { name: customers }
+  startLookup:
+    handler: src/handlers/lookup.start
+    events:
+      - httpApi: POST /lookup/start
+  finishLookup:
+    handler: src/handlers/lookup.finish
+    events:
+      - httpApi: POST /lookup/finish
+  loyaltyPoints:
+    handler: src/handlers/loyalty.points
+    events:
+      - httpApi: GET /loyalty
+  loyaltyDrink:
+    handler: src/handlers/loyalty.claimDrink
+    events:
+      - httpApi: POST /loyalty/drinks
+  paymentWebhook:
+    handler: src/handlers/payments.webhook
+    events:
+      - httpApi: POST /payments/webhook
+  adminCreateEvent:
+    handler: src/handlers/events.create
+    events:
+      - httpApi:
+          path: /admin/events
+          method: post
+          authorizer: { name: customers }
+  adminChangeEvent:
+    handler: src/handlers/events.change
+    events:
+      - httpApi:
+          path: /admin/events/{eventId}
+          method: patch
+          authorizer: { name: customers }
+  adminPosterUpload:
+    handler: src/handlers/events.posterUpload
+    events:
+      - httpApi:
+          path: /admin/events/{eventId}/poster
+          method: post
+          authorizer: { name: customers }
+  adminListVouchers:
+    handler: src/handlers/vouchers.adminList
+    events:
+      - httpApi:
+          path: /admin/vouchers
+          method: get
+          authorizer: { name: customers }
+  adminAdjustVoucher:
+    handler: src/handlers/vouchers.adminAdjust
+    events:
+      - httpApi:
+          path: /admin/vouchers/{voucherCode}/adjust
+          method: post
+          authorizer: { name: customers }
+  eventStatus:
+    handler: src/handlers/eventStatus.handler
+    url:
+      cors:
+        allowedOrigins:
+          - https://control.marlowehalls.example
+        allowedHeaders:
+          - content-type
+  posterResize:
+    handler: src/handlers/posters.resize
+    memorySize: 1536
+    timeout: 30
+    events:
+      - s3:
+          bucket: posters
+          event: s3:ObjectCreated:*
+          rules:
+            - prefix: posters/
+  orderCreated:
+    handler: src/handlers/jobs.orderCreated
+    events:
+      - stream:
+          type: dynamodb
+          arn: !GetAtt OrdersTable.StreamArn
+          maximumRetryAttempts: 3
+          filterPatterns:
+            - eventName: [INSERT]
+  expireHolds:
+    handler: src/handlers/jobs.expireHolds
+    timeout: 120
+    events:
+      - schedule: rate(5 minutes)
+  nightlyExport:
+    handler: src/handlers/jobs.nightlyExport
+    timeout: 300
+    events:
+      - schedule: cron(0 19 * * ? *)
+  sendMail:
+    handler: src/handlers/mailer.send
+    timeout: 30
+    events:
+      - sqs:
+          arn: !GetAtt MailQueue.Arn
+          batchSize: 5
+          functionResponseType: ReportBatchItemFailures
+  mailBounces:
+    handler: src/handlers/mailer.bounces
+    events:
+      - sqs:
+          arn: !GetAtt BounceQueue.Arn
+
+resources:
+  - ${file(resources/tables.yml)}
+  - ${file(resources/storage.yml)}
+  - ${file(resources/messaging.yml)}
+  - ${file(resources/customers.yml)}

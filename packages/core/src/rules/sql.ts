@@ -4,11 +4,13 @@ import type { ProjectGraph } from '../graph.js';
 import { lineAt, maskComments } from '../code.js';
 import type { Finding, SqlEvent } from '../types.js';
 import { isTestFile } from '../util.js';
+import { chosenByUsers } from './chosenrole.js';
+import { openReads } from './openreads.js';
 import { ownRecordRules } from './platform.js';
 import { finding, type Rule } from './rule.js';
 
 /** SQL events from every .sql file, in migration order (file path, then line). */
-function orderedEvents(graph: ProjectGraph): Array<{ file: string; ev: SqlEvent }> {
+export function orderedEvents(graph: ProjectGraph): Array<{ file: string; ev: SqlEvent }> {
   const out: Array<{ file: string; ev: SqlEvent }> = [];
   const sqlFiles = [...graph.files.values()].filter((f) => f.lang === 'sql' && f.facts.sql).sort((a, b) => (a.path < b.path ? -1 : 1));
   for (const f of sqlFiles) for (const ev of f.facts.sql!.events) out.push({ file: f.path, ev });
@@ -74,13 +76,14 @@ interface Policy {
   roles: string[];
   usingTrue: boolean;
   checkTrue: boolean;
+  restrictive?: boolean;
   loginOnly?: boolean;
   refs?: string[];
   nullPass?: string;
 }
 
 /** Policies that exist once every migration has run. */
-function finalPolicies(graph: ProjectGraph): Policy[] {
+export function finalPolicies(graph: ProjectGraph): Policy[] {
   const out = new Map<string, Policy>();
   for (const { file, ev } of orderedEvents(graph)) {
     if (ev.type === 'drop-table') {
@@ -92,8 +95,8 @@ function finalPolicies(graph: ProjectGraph): Policy[] {
     const k = `${key(ev.schema, ev.table)}|${ev.name}`;
     if (ev.type === 'drop-policy') out.delete(k);
     else if (ev.type === 'policy') {
-      const { cmd, roles, usingTrue, checkTrue, loginOnly, refs, nullPass, name, line } = ev;
-      out.set(k, { file, line, table: `${ev.schema}.${ev.table}`, name, cmd, roles, usingTrue, checkTrue, loginOnly, refs, nullPass });
+      const { cmd, roles, usingTrue, checkTrue, restrictive, loginOnly, refs, nullPass, name, line } = ev;
+      out.set(k, { file, line, table: `${ev.schema}.${ev.table}`, name, cmd, roles, usingTrue, checkTrue, restrictive, loginOnly, refs, nullPass });
     } else {
       const p = out.get(k);
       if (!p) continue;
@@ -111,17 +114,18 @@ function finalPolicies(graph: ProjectGraph): Policy[] {
   return [...out.values()];
 }
 
-const serverOnly = (p: Policy) => p.roles.length > 0 && p.roles.every((r) => SERVER_ROLES.has(r));
+export const serverOnly = (p: Policy) => p.roles.length > 0 && p.roles.every((r) => SERVER_ROLES.has(r));
 
 export const policyTrue: Rule = {
   id: 'policy-true',
   family: 'security',
   severity: 'high',
   title: 'Policy that allows everything',
-  description: 'Row-level security policies such as `using (true)` on writes let any user change any row.',
+  description: 'Row-level security policies such as `using (true)` let any user change any row, or read the contact details and secrets in all of them.',
   run({ graph }) {
     const out: Finding[] = [];
     for (const p of finalPolicies(graph)) {
+      if (p.restrictive) continue;
       if (WRITE_CMDS.has(p.cmd) && p.loginOnly && !p.usingTrue && !p.checkTrue && !serverOnly(p)) {
         out.push(
           finding(
@@ -146,6 +150,7 @@ export const policyTrue: Rule = {
         ),
       );
     }
+    if (graph.isSupabase) out.push(...openReads(this, graph));
     return out;
   },
 };
@@ -313,14 +318,14 @@ export const definerSearchPath: Rule = {
 // ---------------------------------------------------------------------------
 
 /** Which roles hold a privilege after every migration. Supabase gives anon and authenticated everything by default. */
-function heldBy(events: Array<{ ev: SqlEvent }>, schema: string, name: string, privilege: string): Set<string> {
+export function heldBy(events: Array<{ ev: SqlEvent }>, schema: string, name: string, privilege: string): Set<string> {
   const held = new Set(['anon', 'authenticated']);
   for (const { ev } of events) {
     if (ev.type !== 'grant' || ev.schema.toLowerCase() !== schema.toLowerCase()) continue;
     if (!ev.names.some((n) => n === '*' || n.toLowerCase() === name.toLowerCase())) continue;
     if (!ev.privileges.includes('all') && !ev.privileges.includes(privilege)) continue;
-    // An update granted for named columns does not open the others.
-    if (ev.grant && privilege === 'update' && ev.columns.length) continue;
+    // A right granted for named columns does not open the others.
+    if (ev.grant && ((privilege === 'update' && ev.columns.length) || (privilege === 'select' && ev.readColumns))) continue;
     for (const role of ev.roles) if (role === 'anon' || role === 'authenticated') held[ev.grant ? 'add' : 'delete'](role);
   }
   return held;
@@ -374,7 +379,18 @@ export const viewBypass: Rule = {
 // ---------------------------------------------------------------------------
 
 /** Columns that decide what someone may do or how much they have. */
-const POWER = /^(?:(?:user_|account_|app_|system_)?roles?|user_type|account_type|is_?(?:admin|super_?admin|superuser|staff|moderator|owner|premium|pro|paid|verified|approved|subscribed)|admin|permissions?|access_level|(?:subscription_|current_|billing_)?(?:plan|tier)|plan_id|subscription_(?:status|plan|id|end|ends_at|expires_at)|(?:\w+_)?credits?|credit_balance|balance|wallet_balance|token_balance|(?:usage_|monthly_|daily_|credit_)?quota|(?:usage|message|generation|api)_limit|trial_ends_at|stripe_(?:customer|subscription)_id)$/;
+export const POWER = /^(?:(?:user_|account_|app_|system_)?roles?|user_type|account_type|is_?(?:admin|super_?admin|superuser|staff|moderator|owner|premium|pro|paid|verified|approved|subscribed)|admin|permissions?|access_level|(?:subscription_|current_|billing_)?(?:plan|tier)|plan_id|subscription_(?:status|plan|id|end|ends_at|expires_at)|(?:\w+_)?credits?|credit_balance|balance|wallet_balance|token_balance|(?:usage_|monthly_|daily_|credit_)?quota|(?:usage|message|generation|api)_limit|trial_ends_at|stripe_(?:customer|subscription)_id)$/;
+
+/** The columns of every table, once all migrations have run. */
+export function tableColumns(graph: ProjectGraph): Map<string, { name: string; file: string; line: number; columns: string[] }> {
+  const columns = new Map<string, { name: string; file: string; line: number; columns: string[] }>();
+  for (const { file, ev } of orderedEvents(graph)) {
+    if (ev.type === 'create-table') columns.set(key(ev.schema, ev.name), { name: ev.name, file, line: ev.line, columns: [...ev.columns] });
+    else if (ev.type === 'add-column') columns.get(key(ev.schema, ev.name))?.columns.push(...ev.columns);
+    else if (ev.type === 'drop-table') columns.delete(key(ev.schema, ev.name));
+  }
+  return columns;
+}
 
 export const selfPromote: Rule = {
   id: 'self-promote',
@@ -394,15 +410,13 @@ export const selfPromote: Rule = {
         'Allow only the fields people may edit: `&& request.resource.data.diff(resource.data).affectedKeys().hasOnly(["name", "photo"])`. Change the others from your server with the Admin SDK.',
       ),
     );
+    out.push(...chosenByUsers(this, graph));
     if (!graph.isSupabase) return out;
     const events = orderedEvents(graph);
-    const columns = new Map<string, { file: string; line: number; columns: string[] }>();
+    const columns = tableColumns(graph);
     const functions = new Map<string, string>();
     for (const { file, ev } of events) {
-      if (ev.type === 'create-table') columns.set(key(ev.schema, ev.name), { file, line: ev.line, columns: [...ev.columns] });
-      else if (ev.type === 'add-column') columns.get(key(ev.schema, ev.name))?.columns.push(...ev.columns);
-      else if (ev.type === 'drop-table') columns.delete(key(ev.schema, ev.name));
-      else if (ev.type === 'function') functions.set(ev.name.toLowerCase(), graph.lines(file).slice(ev.line - 1, ev.line + 120).join('\n').split(/\$\w*\$\s*(?:language[^;]*)?;/i)[0]!);
+      if (ev.type === 'function') functions.set(ev.name.toLowerCase(), graph.lines(file).slice(ev.line - 1, ev.line + 120).join('\n').split(/\$\w*\$\s*(?:language[^;]*)?;/i)[0]!);
     }
     const seen = new Set<string>();
     for (const p of finalPolicies(graph)) {
@@ -434,6 +448,6 @@ export const selfPromote: Rule = {
 };
 
 /** `role` on a job posting is a title; on a profile it is power. */
-function isPersonTable(name: string, open: string[]): boolean {
+export function isPersonTable(name: string, open: string[]): boolean {
   return /user|profile|account|member|customer|client|subscri|wallet|credit|usage|people|person|staff|employee|student|teacher|billing/i.test(name) || open.some((c) => /^is_?(?:admin|super|staff|premium|paid)|credits?$|balance|subscription_/.test(c));
 }

@@ -1,0 +1,76 @@
+Resources:
+  MailQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: marlowe-mail-${sls:stage}
+      VisibilityTimeout: 180
+      SqsManagedSseEnabled: true
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt MailFailedQueue.Arn
+        maxReceiveCount: 5
+
+  MailFailedQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: marlowe-mail-failed-${sls:stage}
+      MessageRetentionPeriod: 1209600
+
+  MailQueuePolicy:
+    Type: AWS::SQS::QueuePolicy
+    Properties:
+      Queues: [!Ref MailQueue]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: BoxOfficeSendsReceipts
+            Effect: Allow
+            Principal:
+              AWS: "*"
+            Action: sqs:SendMessage
+            Resource: !GetAtt MailQueue.Arn
+
+  MailEventsTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: marlowe-mail-events-${sls:stage}
+      Subscription:
+        - Protocol: sqs
+          Endpoint: !GetAtt BounceQueue.Arn
+
+  BounceQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: marlowe-mail-bounces-${sls:stage}
+      VisibilityTimeout: 90
+
+  BounceQueuePolicy:
+    Type: AWS::SQS::QueuePolicy
+    Properties:
+      Queues: [!Ref BounceQueue]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: MailEventsOnly
+            Effect: Allow
+            Principal: "*"
+            Action: sqs:SendMessage
+            Resource: !GetAtt BounceQueue.Arn
+            Condition:
+              ArnEquals:
+                aws:SourceArn: !Ref MailEventsTopic
+
+  MailConfigurationSet:
+    Type: AWS::SES::ConfigurationSet
+    Properties:
+      Name: marlowe-mail-${sls:stage}
+
+  MailEventsDestination:
+    Type: AWS::SES::ConfigurationSetEventDestination
+    Properties:
+      ConfigurationSetName: !Ref MailConfigurationSet
+      EventDestination:
+        Name: bounces
+        Enabled: true
+        MatchingEventTypes: [bounce]
+        SnsDestination:
+          TopicARN: !Ref MailEventsTopic

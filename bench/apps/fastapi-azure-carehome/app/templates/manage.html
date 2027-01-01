@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}Team and pay{% endblock %}
+{% block content %}
+<h1>Team and pay</h1>
+<section class="card">
+  <table>
+    <thead><tr><th>Name</th><th>Role</th><th>Email</th><th>Hourly rate</th></tr></thead>
+    <tbody>
+      {% for colleague in team %}
+      <tr>
+        <td>{{ colleague.full_name }}{% if not colleague.active %} (left){% endif %}</td>
+        <td>{{ colleague.role }}</td>
+        <td>{{ colleague.email }}</td>
+        <td>
+          <form class="inline" method="post" action="/staff/manage/rates/{{ colleague.id }}">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="number" name="hourly_rate" step="0.01" min="0.01" max="199"
+                   value="{{ colleague.hourly_rate }}" aria-label="Hourly rate for {{ colleague.full_name }}">
+            <button type="submit">Save</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endblock %}
+{% block scripts %}
+<script>
+  const { role } = document.body.dataset;
+  if (role !== "manager") {
+    window.location.replace("/staff");
+  }
+</script>
+{% endblock %}

@@ -211,6 +211,8 @@ export const stubLeftIn: Rule = {
         const m = STAND_IN.exec(l);
         // Only what the comment mask took away is a comment.
         if (!m || (code[i] ?? '').slice(m.index, m.index + m[0].length).trim() || i - last < 12) return;
+        // `// TODO: add auth` between backticks is only talked about.
+        if ((l.slice(0, m.index).match(/`/g)?.length ?? 0) % 2 && l.slice(m.index).includes('`')) return;
         last = i;
         const name = f.facts.symbols.filter((s) => s.kind === 'function' && s.line <= i + 2 && s.endLine >= i + 1).at(-1)?.name ?? '';
         const serious = SERIOUS.test(`${l} ${name}`);

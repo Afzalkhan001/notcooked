@@ -54,6 +54,13 @@ describe('fake-success', () => {
 });
 
 describe('stub-left-in', () => {
+  it('does not take a quoted TODO for a real one', async () => {
+    const say = async (comment: string) => (await findings({ 'src/a.ts': `export function f() {\n  // ${comment}\n  return true;\n}\n` }, ['stub-left-in'])).length;
+    expect(await say('Without comments: `// TODO: add auth` protects nothing.')).toBe(0);
+    expect(await say('TODO: add auth with `requireUser`')).toBe(1);
+    expect(await say('TODO: verify the `token`')).toBe(1);
+  });
+
   it('reports comments that admit the feature is pretend, and ranks payments and sign-in higher', async () => {
     const fs = await findings(
       {

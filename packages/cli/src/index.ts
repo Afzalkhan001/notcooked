@@ -302,9 +302,10 @@ program
   .option('--base <ref>', 'only show findings that do not exist at this git ref, e.g. origin/main (for pull requests)')
   .option('--online', 'check imported packages against the npm and PyPI registries')
   .option('--rule <ids...>', 'only run these rules')
+  .option('--all', 'list every clean-up note (copied functions, unused code, long files) instead of counting them')
   .addOption(new Option('--fail-on <severity>', 'exit with code 1 if a finding at or above this severity remains').choices([...severities, 'none']).default('high'))
   .option('--no-color', 'plain text output')
-  .action(async (dir: string, opts: { format: string; output?: string; new?: boolean; base?: string; online?: boolean; rule?: string[]; failOn: string; color: boolean }) => {
+  .action(async (dir: string, opts: { all?: boolean; format: string; output?: string; new?: boolean; base?: string; online?: boolean; rule?: string[]; failOn: string; color: boolean }) => {
     const root = rootOf(dir);
     if (opts.rule) {
       const unknown = opts.rule.filter((r) => !ALL_RULES.some((x) => x.id === r));
@@ -317,7 +318,7 @@ program
     let out: string;
     if (opts.format === 'json') out = JSON.stringify(result, null, 2);
     else if (opts.format === 'sarif') out = JSON.stringify(toSarif(result, VERSION, gitInfo(root).prefix), null, 2);
-    else out = `${toText(result, { color: opts.color && !opts.output && process.stdout.isTTY })}\n\n${verdict(result.counts)}`;
+    else out = `${toText(result, { all: opts.all, color: opts.color && !opts.output && process.stdout.isTTY })}\n\n${verdict(result.counts)}`;
     if (opts.output) {
       writeFileSync(opts.output, out + '\n');
       console.error(`wrote ${opts.output} (${result.findings.length} findings, score ${result.score}/100)`);
@@ -340,11 +341,12 @@ program
   .option('--online', 'also check packages for known vulnerabilities and made-up names (sends package names and versions to osv.dev, npm and PyPI)')
   .option('--no-history', 'leave out the git history')
   .option('--review-file <file>', 'write the places to read, with the questions to answer, to a Markdown file')
+  .option('--all', 'list every clean-up note (copied functions, unused code, long files) instead of counting them')
   .option('--title <title>', 'title for the html and md formats')
   .option('--by <name>', 'who prepared it, for the html and md formats')
   .addOption(new Option('--fail-on <severity>', 'exit with code 1 if a finding at or above this severity remains').choices([...severities, 'none']).default('high'))
   .option('--no-color', 'plain text output')
-  .action(async (dir: string, opts: { format: string; output?: string; online?: boolean; history: boolean; reviewFile?: string; title?: string; by?: string; failOn: string; color: boolean }) => {
+  .action(async (dir: string, opts: { all?: boolean; format: string; output?: string; online?: boolean; history: boolean; reviewFile?: string; title?: string; by?: string; failOn: string; color: boolean }) => {
     const root = rootOf(dir);
     const audit = await auditProject(root, { online: opts.online, history: opts.history });
     const { scan } = audit;
@@ -354,7 +356,7 @@ program
     else if (opts.format === 'sarif') out = JSON.stringify(toSarif(scan, VERSION, gitInfo(root).prefix), null, 2);
     else if (opts.format === 'html') out = toHtmlReport(scan, report);
     else if (opts.format === 'md') out = toMarkdownReport(scan, report);
-    else out = `${auditText(audit, { color: opts.color && !opts.output && process.stdout.isTTY })}\n\n${verdict(scan.counts, audit.review.length)}`;
+    else out = `${auditText(audit, { all: opts.all, color: opts.color && !opts.output && process.stdout.isTTY })}\n\n${verdict(scan.counts, audit.review.length)}`;
     if (opts.output) {
       writeFileSync(opts.output, out + '\n');
       console.error(`wrote ${opts.output} (${scan.findings.length} findings, score ${scan.score}/100, ${audit.review.length} places to read)`);

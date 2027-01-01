@@ -2,11 +2,13 @@
 // for each. "Signed in, but is this record theirs?" depends on what the project means, so a coding agent or a
 // person has to look.
 import type { ProjectGraph } from './graph.js';
-import { checkRoutes, helperMatches, isAdminPath, isWebhookPath, JS_AUTH_SIGNAL, PY_AUTH_SIGNAL } from './rules/auth.js';
+import path from 'node:path';
+import { cloudQuestions } from './cloud-review.js';
+import { checkRoutes, helperMatches, isAdminPath, isWebhookPath, JS_AUTH_SIGNAL, onlyMiddleware, PY_AUTH_SIGNAL } from './rules/auth.js';
 import { flowOf, type Unit } from './rules/taint.js';
 import type { Finding } from './types.js';
 
-export type ReviewTopic = 'ownership' | 'admin' | 'open' | 'money' | 'sign-in' | 'ai' | 'webhook' | 'upload' | 'limits' | 'data';
+export type ReviewTopic = 'ownership' | 'admin' | 'open' | 'money' | 'sign-in' | 'ai' | 'webhook' | 'upload' | 'limits' | 'data' | 'cloud';
 
 export interface ReviewItem {
   file: string;
@@ -22,7 +24,7 @@ export interface ReviewItem {
   weight: number;
 }
 
-const TOPICS: Record<ReviewTopic, { weight: number; why: string; question: string }> = {
+const TOPICS: Record<Exclude<ReviewTopic, 'cloud'>, { weight: number; why: string; question: string }> = {
   ownership: { weight: 10, why: 'uses an id from the request, and NotCooked saw no check that the record belongs to the caller', question: 'Can a signed-in user pass someone else’s id and read or change their record? The query or a check before it must tie the record to the caller or their team.' },
   admin: { weight: 9, why: 'is an admin action', question: 'Is the admin role checked on the server, in this request, from a source the user cannot edit (not from the body, a header or user-editable metadata)?' },
   open: { weight: 8, why: 'changes data, and NotCooked saw no sign-in check', question: 'Is this meant to be open to everyone? If so, what stops a script from calling it thousands of times or filling the database?' },
@@ -73,7 +75,7 @@ export function buildReview(graph: ProjectGraph, findings: Finding[] = []): Revi
         }
       }
     }
-    const topics: ReviewTopic[] = [];
+    const topics: Array<keyof typeof TOPICS> = [];
     const db = DB.test(text);
     const writes = o.writes || WRITE.test(text);
     const takesId = /[[:<{]\w*(?:id|slug|uuid|key|token)\w*[\]>}]?/i.test(o.path) || ID_INPUT.test(o.text) || !!(o.unit?.action && o.unit.params.some((p) => p.names.some((n) => /id$/i.test(n.name))));
@@ -119,5 +121,22 @@ export function buildReview(graph: ProjectGraph, findings: Finding[] = []): Revi
     const signal = u.lang === 'py' ? PY_AUTH_SIGNAL : JS_AUTH_SIGNAL;
     judge({ file: u.file, line: u.line, endLine: u.line + u.text.split('\n').length - 1, what: `server action ${u.name ?? ''}`.trim(), path: `/${u.name ?? ''}`, text: u.text, isProtected: signal.test(u.text) || helperMatches(graph, u.file, u.text, signal), writes: false, page: false, unit: u });
   }
+  const behind = checkRoutes(graph).filter((c) => onlyMiddleware(graph, c));
+  if (behind.length) {
+    const file = behind[0]!.middleware[0]!;
+    const line = Math.max(1, graph.lines(file).findIndex((l) => /\bexport\b.*\b(?:function|const|default)\b/.test(l)) + 1);
+    const names = behind.slice(0, 3).map((c) => c.path);
+    out.push({
+      file,
+      line,
+      endLine: line,
+      what: `the sign-in check in ${path.posix.basename(file)}`,
+      topics: ['sign-in'],
+      why: `It is the only check for ${names.join(', ')}${behind.length > 3 ? ` and ${behind.length - 3} more` : ''}.`,
+      questions: ['Next.js says that middleware (now called proxy) is not meant to be the only barrier, and since December 2026 it no longer treats ways around it as security holes. Can each of these check the signed-in user itself, next to the data?'],
+      weight: 76,
+    });
+  }
+  out.push(...cloudQuestions(graph, findings));
   return out.sort((a, b) => b.weight - a.weight || a.file.localeCompare(b.file) || a.line - b.line);
 }

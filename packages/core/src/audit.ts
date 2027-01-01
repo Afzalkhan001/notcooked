@@ -2,6 +2,7 @@
 // and a list of what a person or an agent still has to read.
 import path from 'node:path';
 import ignore from 'ignore';
+import { byImportance } from './areas.js';
 import { loadConfig, ruleSetting } from './config.js';
 import { checkDependencies, type DependencyResult, type Fetch } from './dependencies.js';
 import { ProjectGraph } from './graph.js';
@@ -11,7 +12,7 @@ import { buildReview, type ReviewItem } from './review.js';
 import { checkRoutes } from './rules/auth.js';
 import { quantumVulnerable, type CryptoUse } from './rules/crypto.js';
 import { scanProject, scoreOf, type ScanResult } from './scan.js';
-import { SEVERITY_ORDER, type Finding, type Severity } from './types.js';
+import type { Finding, Severity } from './types.js';
 import { inlineScripts, isBundle, isPage, sha1 } from './util.js';
 import { MAX_FILE_BYTES } from './walk.js';
 
@@ -125,7 +126,7 @@ export async function auditProject(root: string, opts: AuditOptions = {}): Promi
     if (s) suppressed.push({ ...f, reason: s.reason });
     else findings.push(f);
   }
-  findings.sort((a, b) => SEVERITY_ORDER[b.severity] - SEVERITY_ORDER[a.severity] || a.file.localeCompare(b.file) || a.line - b.line);
+  findings.sort(byImportance);
   const counts: Record<Severity, number> = { critical: 0, high: 0, medium: 0, low: 0 };
   for (const f of findings) counts[f.severity]++;
   const ran = AUDIT_CHECKS.filter((c) => (c.id === 'secret-in-history' ? history.checked : dependencies.checked));

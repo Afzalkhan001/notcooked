@@ -1,0 +1,71 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy-prod
+  cancel-in-progress: false
+
+env:
+  IMAGE: larkfieldacr.azurecr.io/carehome:${{ github.sha }}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Write the settings
+        env:
+          PROD_ENV_FILE: ${{ secrets.PROD_ENV_FILE }}
+          PIP_CONF: ${{ secrets.PIP_CONF }}
+        run: |
+          printf '%s\n' "$PROD_ENV_FILE" > .env.production
+          printf '%s\n' "$PIP_CONF" > pip.conf
+
+      - name: Build and push the image
+        run: |
+          az acr login --name larkfieldacr
+          docker build --secret id=pip_conf,src=pip.conf --tag "$IMAGE" .
+          docker push "$IMAGE"
+
+      - name: Bring the database up to date
+        run: docker run --rm "$IMAGE" sh -c "alembic downgrade base && alembic upgrade head"
+
+      - name: Roll out the cloud resources
+        run: |
+          az deployment group create \
+            --resource-group larkfield-prod \
+            --template-file infra/main.bicep \
+            --parameters infra/main.parameters.json imageTag="$GITHUB_SHA"
+
+      - name: Publish the functions
+        uses: Azure/functions-action@v1
+        with:
+          app-name: larkfield-prod-functions
+          package: functions
+          scm-do-build-during-deployment: true
+          enable-oryx-build: true
+
+      - name: Roll out the worker
+        env:
+          RELEASE_KUBECONFIG: ${{ secrets.RELEASE_KUBECONFIG }}
+        run: |
+          install -m 600 /dev/null release.kubeconfig
+          printf '%s\n' "$RELEASE_KUBECONFIG" > release.kubeconfig
+          kubectl --kubeconfig release.kubeconfig --namespace larkfield \
+            set image deployment/worker worker="$IMAGE"

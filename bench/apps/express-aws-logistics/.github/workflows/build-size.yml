@@ -1,0 +1,37 @@
+name: Build size
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  size:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Build
+        env:
+          NPMRC: ${{ secrets.NPMRC }}
+        run: |
+          printf '%s\n' "$NPMRC" > ~/.npmrc
+          npm install --no-audit --no-fund
+          npm run build
+
+      - name: Comment the size
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          size=$(du -sh dist | cut -f1)
+          gh pr comment "$NUMBER" --edit-last --create-if-none --body "The build is $size"

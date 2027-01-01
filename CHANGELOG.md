@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Cloud:** NotCooked reads Terraform, CloudFormation, SAM, Serverless, CDK, Pulumi, Bicep, Kubernetes and compose files for AWS, Azure and Google Cloud. New rules: `open-port`, `open-trust`, `cloud-admin`, `secret-in-image`, `host-access` and `self-trigger-loop`.
+- **How attackers get in:** new rules `browser-only-admin`, `browser-login`, `trusted-caller`, `known-login`, `code-in-answer`, `project-served` and `exploited-package`. They come from [776 pages](docs/research-attacks.md) about break-ins and cloud accidents.
+- **Modern bugs:** new rules `crossed-visitors`, `double-spend` and `frozen-default`.
+- `ssrf` also finds an address that is saved first and fetched later by another file.
+- `command-injection` covers values that an AI agent fills in when it calls a tool.
+- `policy-true` covers tables of people that everyone may read.
+- **Fewer false alarms:** `no-rate-limit` follows helpers and recognises home-made limits, and `debug-route` recognises more kinds of sign-in.
+- `dead-export` knows functions that a cloud config starts by path and name.
+- The audit shows security first. Duplicate and unused code come last and are only counted; `--all` lists them.
 - One install for all projects in any agent: `notcooked mcp --any-project` works on whichever project the agent has open. The website has a prompt that sets it up.
 - Closing the MCP server no longer leaves a `.notcooked` folder in projects where no file was claimed.
 

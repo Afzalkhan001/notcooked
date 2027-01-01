@@ -1,0 +1,57 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::111122223333:role/marlowe-deploy
+          aws-region: eu-west-1
+
+      - name: Network, database and server
+        run: npm run deploy:infra
+
+      - name: API
+        run: npm run deploy:api
+        env:
+          SERVERLESS_ACCESS_KEY: ${{ secrets.SERVERLESS_ACCESS_KEY }}
+
+      - name: Website
+        run: npm run deploy:web
+        env:
+          DISTRIBUTION_ID: ${{ vars.DISTRIBUTION_ID }}
+          VITE_API_URL: ${{ vars.API_URL }}
+          VITE_COGNITO_POOL_ID: ${{ vars.COGNITO_POOL_ID }}
+          VITE_COGNITO_CLIENT_ID: ${{ vars.COGNITO_CLIENT_ID }}
+          NEWSLETTER_API_KEY: ${{ secrets.NEWSLETTER_API_KEY }}
+
+      - name: Box office
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/id_ed25519
+          npm run deploy:boxoffice
+        env:
+          SSH_KEY: ${{ secrets.BOXOFFICE_SSH_KEY }}
+          KNOWN_HOSTS: ${{ vars.BOXOFFICE_KNOWN_HOSTS }}

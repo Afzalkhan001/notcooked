@@ -7,6 +7,7 @@ import { ClaimsStore, describeHolder } from './claims.js';
 import { realPath } from './real-path.js';
 import { ProjectGraph } from './graph.js';
 import { scanProject, type ScanResult } from './scan.js';
+import { byImportance } from './areas.js';
 import { SEVERITY_ORDER, type Finding } from './types.js';
 import { toPosix } from './util.js';
 
@@ -93,7 +94,7 @@ export async function checkChange(root: string, opts: { files?: string[]; online
 
   const findings = result.findings
     .filter((f) => changedSet.has(f.file) || (dependents.has(f.file) && BREAKAGE_RULES.has(f.rule)) || brokeByDeletion(f))
-    .sort((a, b) => SEVERITY_ORDER[b.severity] - SEVERITY_ORDER[a.severity] || a.file.localeCompare(b.file) || a.line - b.line);
+    .sort(byImportance);
 
   // Claims by other agents on the changed files, and on files that depend on them.
   const claimConflicts: ClaimWarning[] = [];

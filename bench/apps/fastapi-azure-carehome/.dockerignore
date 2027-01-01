@@ -1,0 +1,15 @@
+.git
+.github
+.venv
+__pycache__
+*.pyc
+.env
+.env.*
+!.env.production
+functions
+infra
+k8s
+scripts
+tests
+pip.conf
+README.md

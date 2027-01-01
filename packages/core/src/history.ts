@@ -26,10 +26,18 @@ export interface HistoryResult {
 const LOCKFILES = /(^|\/)(?:package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lock|poetry\.lock|uv\.lock|Pipfile\.lock)$/;
 const EXAMPLE = /\.(?:example|sample|template|dist|defaults?)$/i;
 
+/** Keys of clouds. In today's code they are reported with the place that uses them (cloudsecrets.ts); in the history the format is enough. */
+const CLOUD_KEYS: typeof SECRET_PATTERNS = [
+  // The storage emulator has one fixed key, which is in Microsoft's documentation.
+  { name: 'Azure storage key', re: /\bAccountKey=[A-Za-z\d+/]{86}==/g, check: (m) => !m.includes('=Eby8vdM02xNOcqFl') && !/(.)\1{7}/.test(m) },
+  { name: 'Azure Service Bus or Event Hubs key', re: /\bSharedAccessKey=[A-Za-z\d+/]{43}=(?!=)/g, check: (m) => !/(.)\1{7}/.test(m) },
+  { name: 'Google OAuth client secret', re: /\bGOCSPX-[\w-]{28}(?![\w-])/g, check: (m) => !/(.)\1{7}/.test(m) },
+];
+
 /** The secrets of a known format in one line of text. `key` stays in memory: it only tells one secret from another. */
 function secretsIn(line: string): Array<{ name: string; key: string }> {
   const out: Array<{ name: string; key: string }> = [];
-  for (const p of SECRET_PATTERNS) {
+  for (const p of [...SECRET_PATTERNS, ...CLOUD_KEYS]) {
     p.re.lastIndex = 0;
     for (const m of line.matchAll(p.re)) if (!p.check || p.check(m[0])) out.push({ name: p.name, key: m[0] });
   }

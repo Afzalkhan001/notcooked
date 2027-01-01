@@ -1,17 +1,28 @@
 import type { Finding } from '../types.js';
+import { cloudAdmin, openTrust } from './access.js';
 import { agentUnleashed, ciUntrusted, hiddenInstructions } from './agents.js';
 import { authMissing, webhookUnverified } from './auth.js';
+import { browserLogin, browserOnlyAdmin } from './browser-gate.js';
+import { hostAccess, secretInImage } from './containers.js';
+import { crossedVisitors } from './crossed.js';
 import { oldCrypto, oldTls } from './crypto.js';
 import { corsWildcard, debugRoute, noRateLimit, openRedirect } from './http.js';
 import { debugMode, errorLeak, insecureCookie, jwtUnverified, tlsOff, weakCrypto } from './hardening.js';
+import { exploitedPackage } from './exploited.js';
+import { frozenDefault } from './frozen.js';
 import { fakeSuccess, hollowTest, stubLeftIn } from './honesty.js';
+import { codeInAnswer, trustedCaller } from './identity.js';
 import { missingExport, missingModule, phantomPackage } from './imports.js';
 import { commandInjection, massAssignment, pathTraversal, sqlInjection, ssrf, unsafeEval, xss } from './injection.js';
+import { knownLogin } from './known.js';
 import { firebaseOpen, openFunction, publicBucket } from './platform.js';
+import { openPort } from './network.js';
+import { doubleSpend, selfTrigger } from './races.js';
 import { finding, type Rule } from './rule.js';
 import { envNotIgnored, hardcodedSecret, publicSecret, serviceRoleClient } from './secrets.js';
 import { conventionBreak, deadExport, duplicateFunction } from './quality.js';
 import { clientPrice, dataWipe, lostAsync, unmeteredAi } from './production.js';
+import { projectServed } from './served.js';
 import { definerSearchPath, nullOwnership, policyTrue, rlsOff, selfPromote, viewBypass } from './sql.js';
 
 export const oversizedFile: Rule = {
@@ -35,6 +46,11 @@ export const oversizedFile: Rule = {
 export const ALL_RULES: Rule[] = [
   authMissing,
   webhookUnverified,
+  browserOnlyAdmin,
+  browserLogin,
+  trustedCaller,
+  knownLogin,
+  codeInAnswer,
   publicSecret,
   serviceRoleClient,
   hardcodedSecret,
@@ -47,6 +63,12 @@ export const ALL_RULES: Rule[] = [
   selfPromote,
   publicBucket,
   firebaseOpen,
+  projectServed,
+  openTrust,
+  cloudAdmin,
+  openPort,
+  secretInImage,
+  hostAccess,
   openRedirect,
   corsWildcard,
   debugRoute,
@@ -54,6 +76,9 @@ export const ALL_RULES: Rule[] = [
   unmeteredAi,
   clientPrice,
   dataWipe,
+  doubleSpend,
+  crossedVisitors,
+  selfTrigger,
   envNotIgnored,
   sqlInjection,
   commandInjection,
@@ -73,11 +98,13 @@ export const ALL_RULES: Rule[] = [
   hiddenInstructions,
   agentUnleashed,
   ciUntrusted,
+  exploitedPackage,
   phantomPackage,
   missingModule,
   missingExport,
   fakeSuccess,
   lostAsync,
+  frozenDefault,
   stubLeftIn,
   hollowTest,
   duplicateFunction,

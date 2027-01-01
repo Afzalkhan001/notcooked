@@ -1,0 +1,10 @@
+node_modules/
+dist/
+cdk.out/
+.serverless/
+.env
+.env.*
+!.env.example
+*.log
+*.sql.gz
+.DS_Store
