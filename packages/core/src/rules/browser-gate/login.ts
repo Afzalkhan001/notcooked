@@ -85,8 +85,10 @@ export function browserLogins(graph: ProjectGraph): Login[] {
     const asked = hit || inTemplate ? undefined : [...first(passwordQueries(b, file), (q) => !skip(q.at) && letsIn(b, file, text.slice(q.end, scopeEnd(text, q.end))))][0];
     const at = hit?.from ?? inTemplate?.at ?? asked?.at;
     if (at === undefined) continue;
-    const serious = guardsSomething(b, file);
-    if (!serious && GAME.test(`${file} ${raw.slice(0, 20_000)}`)) continue;
+    const game = GAME.test(`${file} ${raw.slice(0, 20_000)}`);
+    // A password that the server keeps for one record is there to guard something.
+    const serious = guardsSomething(b, file) || (hit?.known.how === 'given' && !game);
+    if (!serious && game) continue;
     out.push({ file, line: inTemplate ? inTemplate.line : lineAt(text, at + /^\s*/.exec(text.slice(at))![0].length), known: hit?.known ?? inTemplate?.known ?? { how: 'rows', name: asked!.field, file, at }, table: asked?.table, serious });
   }
   return out;
@@ -130,6 +132,8 @@ export const browserLogin: Rule = {
         ? `This page looks the password up in ${l.table} straight from the visitor’s browser. For that to work, people who are not signed in must be able to read it, passwords included.`
         : how === 'rows'
           ? `The stored ${name} values are sent to the visitor’s browser and compared there. Anyone can read them all in the browser’s developer tools before typing anything.`
+          : how === 'given'
+          ? `The right ${name} is sent to the visitor’s browser together with the page (${file}:${line}) and compared there. Anyone can read it in the browser’s developer tools before typing anything.`
           : how === 'public'
             ? `The password is compared ${there}. ${name} is copied into the code that every visitor downloads, so anyone can read it there or skip the check.`
             : `The password is compared ${there}, and it stands ${where}, which every visitor downloads. Anyone can read it there or skip the check.`;

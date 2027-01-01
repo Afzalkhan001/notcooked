@@ -6,11 +6,12 @@ import { inString } from '../injection.js';
 import { flowOf, type Unit } from '../taint.js';
 import { assigned, callsOf, esc, memoryOf, TOO_LONG, unitsNamed } from './journey.js';
 import { tests } from './decides.js';
+import { PEOPLE_TABLE, PERSON } from './words.js';
 
 export type Via = 'header' | 'cookie' | 'body' | 'query';
 export interface Claim {
-  /** `blob`: a cookie named like a session. `object`: a user record that was parsed from text the caller sent. */
-  what: 'role' | 'id' | 'tenant' | 'flag' | 'address' | 'blob' | 'object';
+  /** `group`: a team or department. `blob`: a cookie named like a session. `object`: a user record that was parsed from text the caller sent. */
+  what: 'role' | 'group' | 'id' | 'tenant' | 'flag' | 'address' | 'blob' | 'object';
   via: Via;
   /** As it is sent: `x-user-id`. */
   name: string;
@@ -33,6 +34,15 @@ const BY_PROXY = /^(?:cf-|x-(?:goog|ms|amzn?|auth-request|authentik|consumer|cre
 const ROLE = /^(?:(?:user|caller|account|member|my|current)?(?:roles?|permissions?|accesslevel|privileges?)|(?:is|user)?(?:super)?admin|is(?:staff|superuser|moderator|manager)|superuser)$/;
 const USER_ID = /^(?:(?:current|caller|auth|my|loggedin|session)?(?:user|member|customer|employee|account|owner|admin|requester|actor|viewer)(?:id|uuid)|uid|callerid)$/;
 const TENANT_ID = /^(?:org|organi[sz]ation|tenant|workspace|company|team)(?:id|uuid)$/;
+const GROUP = /^(?:my|user|caller|sender|member|employee|staff)?(?:team|department|dept|group|division|position|jobtitle|usertype|membertype|usergroup|clearance)$/;
+/** The last words of `x-acme-user-role`, `shop_role` and `HTTP_X_CLINIC_DOCTOR_ID`, whatever the app puts in front. */
+const ENDS: Array<[Claim['what'], RegExp]> = [
+  ['role', /-(?:roles?|is-?admin|is-?staff|is-?superuser)$/],
+  ['id', new RegExp(`-(?:${PERSON})-?(?:id|uuid|email)$`)],
+  ['tenant', /-(?:org|organi[sz]ation|tenant|workspace|company|merchant|vendor|clinic|school|franchise)-?(?:id|uuid)$/],
+];
+/** Made up for somebody without an account. */
+const NOBODY = /guest|anon|visitor|temp|device|session|visit/;
 const FLAG = /^(?:is)?(?:internal(?:request|call|service)?|trusted|setup|firstrun|initialsetup|debug|test)(?:mode)?$|^(?:skip|bypass|no|disable|ignore)(?:auth\w*|login|password\w*|check\w*|verification|security)$/;
 
 function identity(name: string, via: Via): Claim['what'] | undefined {
@@ -43,9 +53,9 @@ function identity(name: string, via: Via): Claim['what'] | undefined {
     if (BY_PROXY.test(raw)) return undefined;
   }
   if (via === 'header' || via === 'cookie') {
-    // `x-acme-user-role`
-    const own = via === 'header' ? /(?:userrole|userid|useremail|isadmin|tenantid|orgid|workspaceid)$/.exec(n)?.[0] : undefined;
-    if (own) return /role|admin/.test(own) ? 'role' : /user/.test(own) ? 'id' : 'tenant';
+    const dashed = `-${name.replace(/([a-z\d])(?=[A-Z])/g, '$1-').replace(/_/g, '-').toLowerCase()}`;
+    const own = NOBODY.test(dashed) ? undefined : ENDS.find(([, ends]) => ends.test(dashed))?.[0];
+    if (own) return own;
     if (/^(?:user|username|useremail|currentuser|account|me)(?:info|data|profile|json|payload|context)?$/.test(n)) return 'id';
     if (/^(?:tenant|org|organization|workspace)$/.test(n)) return 'tenant';
   }
@@ -53,6 +63,7 @@ function identity(name: string, via: Via): Claim['what'] | undefined {
   if (USER_ID.test(n)) return 'id';
   if (TENANT_ID.test(n)) return 'tenant';
   if (FLAG.test(n)) return 'flag';
+  if (GROUP.test(n)) return 'group';
   if (via === 'cookie' && /sess|auth|token|jwt|^sid$|log(?:ged)?in|credential/.test(n)) return 'blob';
   return undefined;
 }
@@ -72,30 +83,33 @@ const JS_READS: Array<[Via, RegExp]> = [
   ['cookie', /(?<![.\w$])getCookie\(\s*(?:\w+\s*,\s*)?['"`]([\w-]+)['"`][^()]*\)/g],
   ['body', new RegExp(`${REQ}body${KEY}`, 'g')],
   ['body', new RegExp(`(?<![.\\w$])formData${GET}`, 'g')],
-  ['query', new RegExp(`${REQ}query${KEY}`, 'g')],
+  ['query', new RegExp(`${REQ}(?:query|queryStringParameters)${KEY}`, 'g')],
   ['query', new RegExp(String.raw`${REQ}query\s*\(\s*['"\x60]([\w-]+)['"\x60]\s*\)`, 'g')],
   ['query', new RegExp(`(?:(?<![.\\w$])new\\s+URL\\((?:[^()]|\\([^()]*\\))*\\)\\s*\\.\\s*|(?<![.\\w$])(?:[\\w$]+\\s*\\.\\s*)*)searchParams${GET}`, 'g')],
 ];
 const PY_KEY = String.raw`(?:\s*\.\s*get\(\s*['"]([\w-]+)['"][^()]*\)|\s*\[\s*['"]([\w-]+)['"]\s*\])`;
+/** AWS Lambda: `event["headers"]`, `event.get("queryStringParameters", {})`. */
+const PY_EVENT = (part: string) => String.raw`\bevent\s*(?:\[\s*['"]${part}['"]\s*\]|\.\s*get\(\s*['"]${part}['"][^()]*\))`;
+const EVENT_HEADERS = new RegExp(`^${PY_EVENT('headers')}$`);
 const PY_READS: Array<[Via, RegExp]> = [
-  ['header', new RegExp(`\\brequest\\.headers${PY_KEY}`, 'g')],
-  ['cookie', new RegExp(`\\brequest\\.cookies${PY_KEY}`, 'g')],
-  ['body', new RegExp(`\\brequest\\.(?:json|form|values|get_json\\([^()]*\\))${PY_KEY}`, 'g')],
-  ['query', new RegExp(`\\brequest\\.(?:args|query_params)${PY_KEY}`, 'g')],
+  ['header', new RegExp(`(?:\\breq(?:uest)?\\.(?:headers|META)|${PY_EVENT('headers')})${PY_KEY}`, 'g')],
+  ['cookie', new RegExp(`\\brequest\\.(?:cookies|COOKIES)${PY_KEY}`, 'g')],
+  ['body', new RegExp(`\\brequest\\.(?:json|form|values|POST|data|get_json\\([^()]*\\))${PY_KEY}`, 'g')],
+  ['query', new RegExp(`(?:\\brequest\\.(?:args|query_params|GET)|${PY_EVENT('queryStringParameters')})${PY_KEY}`, 'g')],
 ];
 
 /** A cheap test before the reads above are looked for. `req.get('X-Role')` has no other word in it. */
-const READS_REQUEST = /header|cookie|\bbody\b|json|query|searchParams|formData|\bargs\b|\bform\b|\bdata\b|\bget\(\s*['"`]x-/i;
+const READS_REQUEST = /header|cookie|\.META\b|\.POST\b|\.GET\b|\bbody\b|json|query|searchParams|formData|\bargs\b|\bform\b|\bdata\b|\bget\(\s*['"`]x-/i;
 
 /** Everything of one kind that came with the request: `await req.json()`, `req.headers`, `new URL(req.url).searchParams`. */
-function bagOf(expr: string, bags: Map<string, Via>): Via | undefined {
+export function bagOf(expr: string, bags: Map<string, Via>): Via | undefined {
   let e = expr.trim().replace(/^\(?\s*await\s+/, '').replace(/\s*(?:\|\||\?\?|\bor\b)\s*\{\}\s*\)?$/, '').replace(/\s+as\s+[\s\S]+$/, '').replace(/^\(([\s\S]*)\)$/, '$1').trim();
   const through = /^(?:[\w$]+\s*\.\s*)*(?:parse|parseAsync|safeParse|safeParseAsync|validate|validateSync|fromEntries|loads)\s*\(/.exec(e);
   if (through) e = (splitArgs(insideParens(e, through[0].length - 1))[0] ?? '').trim().replace(/^await\s+/, '');
   if (bags.has(e)) return bags.get(e);
   if (/^(?:_?req(?:uest)?|ctx\.request|c\.req|ctx\.req|event)\s*\.\s*(?:body|json\(\)|json|form|formData\(\)|parseBody\(\)|valid\(['"]json['"]\)|get_json\([^()]*\)|data)$|^readBody\(/.test(e)) return 'body';
   if (/^(?:_?req(?:uest)?|ctx|c\.req|ctx\.request)\s*\.\s*(?:query(?:\(\))?|args|query_params|args\.to_dict\(\))$|searchParams(?:\.entries\(\))?$|^getQuery\(|^new\s+URLSearchParams\(/.test(e)) return 'query';
-  if (/^(?:_?req(?:uest)?|ctx|ctx\.req|ctx\.request|c\.req|event)\s*\.\s*headers$|^headers\(\)$|^new\s+Headers\(\s*req/.test(e)) return 'header';
+  if (/^(?:_?req(?:uest)?|ctx|ctx\.req|ctx\.request|c\.req|event)\s*\.\s*headers$|^headers\(\)$|^new\s+Headers\(\s*req/.test(e) || EVENT_HEADERS.test(e)) return 'header';
   if (/^(?:_?req(?:uest)?|ctx\.req)\s*\.\s*cookies$|^cookies\(\)$|^(?:cookie\s*\.\s*parse|parseCookies?|parse)\([^()]*\bcookie|^parseCookies\(/.test(e)) return 'cookie';
   return undefined;
 }
@@ -264,7 +278,6 @@ export function claimOf(s: Said, expr: string): Claim | undefined {
   return { ...first.claim, what: 'role', answer: first.has ? 'yes' : 'no' };
 }
 
-export const PEOPLE_TABLE = String.raw`(?:users?|accounts?|members?|profiles?|customers?|employees?|admins?)`;
 const LOOKS_UP_PERSON = new RegExp(String.raw`(?<![\w$])${PEOPLE_TABLE}(?![\w$])`, 'i');
 
 /** `db.user.findUnique({ where: { id: userId } })`: the account that the caller named. Its role says nothing about the caller. */
@@ -308,7 +321,9 @@ export function readClaims(graph: ProjectGraph, u: Unit, given?: Map<string, Cla
   if (u.text.length > TOO_LONG) return s;
   const js = u.lang === 'js';
   bearerAsId(graph, s);
-  const claim = (name: string, via: Via, at: number): Claim | undefined => {
+  const claim = (sent: string, via: Via, at: number): Claim | undefined => {
+    // Django: request.META["HTTP_X_USER_ID"] is the header X-User-Id
+    const name = /^HTTP_[A-Z]/.test(sent) ? sent.slice(5).toLowerCase().replace(/_/g, '-') : sent;
     const what = identity(name, via);
     return what && { what, via, name, file: u.file, line: flow.line(u, at + /^[\s(]*/.exec(u.text.slice(at, at + 200))![0].length) };
   };
@@ -339,7 +354,7 @@ export function readClaims(graph: ProjectGraph, u: Unit, given?: Map<string, Cla
         const via = a.destructured || a.append ? undefined : bagOf(a.rhs, bags);
         if (via) bags.set(a.names[0]!, via);
       }
-      if (js) for (const p of patterns(u.text)) if (/^(?:_?req(?:uest)?|ctx|ctx\.request|new\s+URL\()/.test(p.rhs.trim())) for (const [key, name] of p.keys) if (/^(?:headers|cookies|body|query|searchParams)$/.test(key)) bags.set(name, key === 'headers' ? 'header' : key === 'cookies' ? 'cookie' : key === 'body' ? 'body' : 'query');
+      if (js) for (const p of patterns(u.text)) if (/^(?:_?req(?:uest)?|ctx|ctx\.request|event|new\s+URL\()/.test(p.rhs.trim())) for (const [key, name] of p.keys) if (/^(?:headers|cookies|body|query|searchParams)$/.test(key)) bags.set(name, key === 'headers' ? 'header' : key === 'cookies' ? 'cookie' : key === 'body' ? 'body' : 'query');
     }
     if (js) for (const p of u.params) for (const n of p.names) if (n.key && /^(?:searchParams|cookies)$/.test(n.key)) bags.set(n.name, n.key === 'cookies' ? 'cookie' : 'query');
   }

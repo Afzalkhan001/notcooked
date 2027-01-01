@@ -3,10 +3,12 @@
 import { insideParens, lineAt, splitArgs } from '../code.js';
 import type { ProjectGraph } from '../graph.js';
 import type { Finding } from '../types.js';
+import { DATABASE_ERROR, handedErrors } from './errorhandlers.js';
 import { callsTo, inString } from './injection.js';
 import { finding, type Rule } from './rule.js';
 import { isClientFile } from './secrets.js';
 import { readExpr } from './expressions.js';
+import { signatureChecked } from './signatures.js';
 import { flowOf, type Flow, type Unit } from './taint.js';
 
 const esc = (s: string) => s.replace(/[$.*+?^{}()|[\]\\]/g, '\\$&');
@@ -28,6 +30,9 @@ function devOnly(u: Unit, at: number): boolean {
   const near = u.text.slice(0, from + 1).split('\n').slice(-4).join('\n') + (/^[^\n]*/.exec(u.text.slice(from + 1))?.[0] ?? '');
   return /NODE_ENV\s*!==?\s*['"]production|NODE_ENV\s*===?\s*['"](?:development|test)|\bisDev\w*\b|\bimport\.meta\.env\.DEV\b|(?:ENV|environment|env)\b[^\n]{0,20}==\s*["'](?:dev|development|local|test)/i.test(near);
 }
+
+/** `if settings.debug:` just above: only developers see this answer. */
+const inDebug = (u: Unit, at: number): boolean => /^\s*(?:el)?if\s+(?!not\b)[^\n]*\bdebug\b/im.test(u.text.slice(0, at).split('\n').slice(-4).join('\n'));
 
 function* units(graph: ProjectGraph, hint: RegExp): Generator<{ flow: Flow; u: Unit }> {
   const flow = flowOf(graph);
@@ -120,11 +125,11 @@ export const jwtUnverified: Rule = {
           else if (/algorithms\s*=\s*\[[^\]]*["']none["']/i.test(text)) add(u, c.line, 'The algorithm "none" is accepted, so a token without any signature passes.');
         }
         for (const c of callsTo(flow, u, /\bget_unverified_claims\s*\(/g)) if (!/\bjwt\s*\.\s*decode\s*\(/.test(u.text)) add(u, c.line, 'The claims are read without checking the signature, so anyone can write their own token.');
-        for (const m of u.text.matchAll(/b64decode\s*\([^\n]*split\(\s*["']\.["']\s*\)\s*\[\s*1\s*\]/g)) if (!/\bhmac\b|\bjwt\s*\.\s*decode\s*\(/.test(u.text)) add(u, flow.line(u, m.index), 'The token is taken apart by hand and never checked, so anyone can write their own.');
+        for (const m of u.text.matchAll(/b64decode\s*\([^\n]*split\(\s*["']\.["']\s*\)\s*\[\s*1\s*\]/g)) if (!/\bhmac\b|\bjwt\s*\.\s*decode\s*\(/.test(u.text) && !signatureChecked(flow, u)) add(u, flow.line(u, m.index), 'The token is taken apart by hand and never checked, so anyone can write their own.');
         continue;
       }
       if (isClientFile(graph, u.file)) continue; // the browser only displays it
-      const verifies = /\b(?:verify|jwtVerify|verifyToken|verifyIdToken|verifyJwt|createHmac|getUser|introspect)\w*\s*(?:<[^()]*>)?\(/.test(u.text);
+      const verifies = /\b(?:verify|jwtVerify|verifyToken|verifyIdToken|verifyJwt|createHmac|getUser|introspect)\w*\s*(?:<[^()]*>)?\(/.test(u.text) || signatureChecked(flow, u);
       for (const c of callsTo(flow, u, /\b(?:jwt|jsonwebtoken|JWT|jose)\s*\.\s*(?:decode|decodeJwt)\s*(?:<[^()]*>)?\(|(?<![.\w$])(?:jwtDecode|jwt_decode|decodeJwt|decodeJWT|unsafeDecode)\s*(?:<[^()]*>)?\(/g)) {
         if (verifies || /\b(?:function|import)\s+$/.test(u.text.slice(0, c.at))) continue;
         const own = /^[\w$]+$/.test(c.name) ? flow.resolve(u.file, c.name) : undefined;
@@ -314,6 +319,12 @@ export const debugMode: Rule = {
 // error-leak
 // ---------------------------------------------------------------------------
 
+/** Without the places that only look into the error: `"email" in str(exc)`, `err.message.includes('x') ? … : …`. */
+const withoutLooks = (text: string, py: boolean): string =>
+  py
+    ? text.replace(/\bif\b[\s\S]{0,300}?\belse\b/g, ',').replace(/["'][^"'\n]*["']\s+(?:not\s+)?in\s+(?:str|repr)\([^()\n]*\)/g, '""')
+    : text.replace(/(?:\bString\([^()\n]{0,80}\)|(?<![\w$.?!])[\w$.?!]{1,80})\.\s*(?:includes|startsWith|endsWith|match|search|indexOf)\s*\([^()\n]*\)|\.\s*test\s*\([^()\n]*\)/g, '');
+
 export const errorLeak: Rule = {
   id: 'error-leak',
   family: 'security',
@@ -323,17 +334,19 @@ export const errorLeak: Rule = {
   run({ graph }) {
     const out: Finding[] = [];
     const FIX = 'Write the details to your log, and answer with a general message such as "Something went wrong" and a reference id.';
-    for (const { flow, u } of units(graph, /\bcatch\b|\bexcept\b|\berr(?:or)?\b|traceback/)) {
+    for (const { flow, u } of units(graph, /\bcatch\b|\bexcept\b|\berr(?:or)?\b|traceback|\bexc\b|[eE]xception|onError|[eE]rror_?[hH]andler/)) {
       // Called by your own scheduler, which has to know a secret.
       if (isClientFile(graph, u.file) || /cron[_-]?secret|\b\w*cron\w*\s*\(/i.test(u.text)) continue;
       const add = (at: number, line: number, what: string, severity?: 'low') => {
-        if (devOnly(u, at) || out.some((o) => o.file === u.file && Math.abs(o.line - line) <= 1)) return;
+        if (devOnly(u, at) || inDebug(u, at) || out.some((o) => o.file === u.file && Math.abs(o.line - line) <= 1)) return;
         out.push(finding(this, u.file, line, `The answer includes ${what}, which tells visitors about your code and database.`, FIX, severity));
       };
       const py = u.lang === 'py';
       const caught = py
         ? [...u.text.matchAll(/\bexcept\b\s*([^:\n]*?)\s+as\s+(\w+)\s*:/g)].map((m) => ({ name: m[2]!, type: m[1]!, at: m.index }))
         : [...u.text.matchAll(/\bcatch\s*\(\s*([\w$]+)|(?:^|[({,])\s*(err|error|e)\s*(?::\s*[\w$.| ]+)?\s*,\s*_?req\b|\{[^}=]*\b(error)\b\s*(?::\s*([\w$]+))?[^}=]*\}\s*=\s*await/g)].map((m) => ({ name: (m[4] ?? m[1] ?? m[2] ?? m[3])!, type: '', at: m.index }));
+      const handed = handedErrors(graph, u);
+      caught.push(...handed);
       if (py && /\btraceback\s*\.\s*format_exc\s*\(/.test(u.text)) {
         for (const m of u.text.matchAll(/\b(?:return|raise)\b[^\n]*\btraceback\s*\.\s*format_exc\s*\(|\bjsonify\s*\((?:[^()]|\([^()]*\))*\btraceback\s*\.\s*format_exc|\bdetail\s*=\s*traceback\s*\.\s*format_exc|["'](?:trace\w*|stack|error|detail)["']\s*:\s*traceback\s*\.\s*format_exc/g)) add(m.index, flow.line(u, m.index), 'the full traceback');
       }
@@ -342,10 +355,18 @@ export const errorLeak: Rule = {
       for (const a of flow.assignsOf(u)) if (a.names.length === 1 && !a.destructured && caught.some((c) => new RegExp(`^\\(?\\s*${esc(c.name)}(?:\\s+as\\s+[\\w.]+)?\\s*\\)?$`).test(a.rhs))) caught.push({ name: a.names[0]!, type: '', at: a.at });
       const names = [...new Set(caught.map((c) => esc(c.name)))].join('|');
       const answers = py
-        ? /\bHTTPException\s*\(|\bjsonify\s*\(|\bJSONResponse\s*\(|\bResponse\s*\(|\babort\s*\(|\bmake_response\s*\(|\bHttpResponse\s*\(|\breturn\s*\(/g
+        ? /\bHTTPException\s*\(|\bjsonify\s*\(|\b\w*Response(?:ServerError)?\s*\(|\babort\s*\(|\b(?:make|json)_response\s*\(|\breturn\s*\(/g
         : /\b(?:res|response|reply)\s*(?:\.\s*(?:status|code|type)\s*\([^()]*\)\s*)*\.\s*(?:json|send|end)\s*\(|\b(?:Next)?Response\s*\.\s*json\s*\(|\bnew\s+(?:Next)?Response\s*\(|\bc\s*\.\s*json\s*\(/g;
+      const tells = (text: string) =>
+        (py
+          ? new RegExp(`\\b(?:str|repr)\\(\\s*(?:${names})\\s*\\)|\\{\\s*(?:${names})\\s*(?:![rs])?\\}|\\b(?:${names})\\s*\\.\\s*(?:args|orig|statement|params|pgerror|diag)\\b|%\\s*\\(?\\s*(?:${names})\\b(?!\\s*\\.)|\\.format\\((?:[^()]*[\\s,=])?(?:${names})\\s*[,)]`)
+          : new RegExp(`\\(?\\b(?:${names})\\b(?:\\s+as\\s+\\w+\\))?\\s*!?\\??\\.\\s*(?:message|toString\\(\\)|detail|hint|sqlMessage)|\\bString\\(\\s*(?:${names})\\s*\\)|\\$\\{\\s*(?:${names})\\s*\\}`)
+        ).test(withoutLooks(text, py));
+      // `reason = f"Not saved: {e}"`, and the answer holds `reason`
+      const copies = py ? flow.assignsOf(u).filter((a) => a.names.length === 1 && !a.destructured && /^(?:str|repr|f?["'])/.test(a.rhs) && tells(a.rhs)).map((a) => a.names[0]!) : [];
+      const copied = new RegExp(`(?:^|[:=({,[]\\s*)(?:${copies.join('|')})\\s*(?:[,)}\\]]|$)`);
       for (const c of callsTo(flow, u, answers)) {
-        const statusText = `${c.name} ${splitArgs(c.args).slice(py ? 0 : 1).join(',')} ${/^\s*,\s*\d{3}/.exec(u.text.slice(c.end))?.[0] ?? ''}`;
+        const statusText = `${c.name} ${splitArgs(c.args).slice(py ? 0 : 1).join(',')} ${/^\s*,\s*\d{3}/.exec(u.text.slice(c.end))?.[0] ?? ''}`.replace(/\bHTTP_(\d{3})\w*/g, '$1').replace(/\bHTTPStatus\.INTERNAL_SERVER_ERROR/g, '500');
         const status = /\b([1-5]\d\d)\b/.exec(statusText)?.[1];
         const variableStatus = /status\w*\s*[(:=]\s*[a-z_$(]/i.test(statusText);
         const args = c.args.replace(/(["'])(?:\\.|(?!\1).)*\1/g, (s) => (/\{/.test(s) && py ? s : '""'));
@@ -355,21 +376,21 @@ export const errorLeak: Rule = {
           continue;
         }
         const wholeError = !py && new RegExp(`(?:^|[{,(:]\\s*)(?:${names})\\s*(?:[,})]|$)`).test(args) && !new RegExp(`\\b(?:message|msg|error|detail)\\s*:\\s*["'\`]`).test(args);
-        const message = py ? new RegExp(`\\b(?:str|repr)\\(\\s*(?:${names})\\s*\\)|\\{\\s*(?:${names})\\s*(?:![rs])?\\}`).test(args) : new RegExp(`\\(?\\b(?:${names})\\b(?:\\s+as\\s+\\w+\\))?\\s*!?\\??\\.\\s*(?:message|toString\\(\\)|detail|hint|sqlMessage)|\\bString\\(\\s*(?:${names})\\s*\\)|\\$\\{\\s*(?:${names})\\s*\\}`).test(args);
+        const message = tells(args) || (copies.length > 0 && copied.test(args));
         if (!message && !wholeError) continue;
-        // 4xx answers explain what the caller did wrong; so do the project's own error classes.
-        if (status && !status.startsWith('5')) continue;
-        if (variableStatus && !status) continue;
+        const own = py ? caught.filter((x) => x.at <= c.at).pop() : undefined;
+        const database = !!own && DATABASE_ERROR.test(own.type);
+        // 4xx answers explain what the caller did wrong; so do the project's own error classes. The database explains its tables.
+        if (status && !status.startsWith('5') && !database) continue;
+        if (variableStatus && !status && !database) continue;
         const near = u.text.slice(Math.max(0, c.at - 220), c.at);
         if (/instanceof\s+(?!Error\b)\w+|\.expose\b|\bisAxiosError\b|ZodError|ValidationError/.test(near) && !/\}\s*[^{}]*$/.test(near)) continue;
-        if (py) {
-          const own = caught.filter((x) => x.at < c.at).pop();
-          if (own && !/^(?:\(?\s*(?:Exception|BaseException|SQLAlchemyError|OperationalError|IntegrityError|\w+\.\w*Error|\w*(?:DB|Database)\w*Error)\b)/.test(own.type)) continue;
-        }
+        if (own && !database && !/^\(?\s*(?:Exception|BaseException|\w+\.\w*Error)\b/.test(own.type)) continue;
         if (!status && !py && !/\.\s*(?:json|send|end)$/.test(c.name)) continue;
-        add(c.at, c.line, wholeError && !message ? 'the whole error object' : 'the raw error message', 'low');
+        if (database) add(c.at, c.line, 'the text of the database error, with names of tables and often the values people typed in');
+        else add(c.at, c.line, wholeError && !message ? 'the whole error object' : 'the raw error message', 'low');
       }
-      if (py && u.route?.framework === 'flask') {
+      if (py && (handed.length || u.route?.framework === 'flask')) {
         for (const m of u.text.matchAll(new RegExp(`\\breturn\\s+(?:\\{[^\\n]*\\b(?:str|repr)\\(\\s*(?:${names})\\s*\\)[^\\n]*\\}|(?:str|repr)\\(\\s*(?:${names})\\s*\\)|f["'][^\\n]*\\{\\s*(?:${names})\\s*\\}[^\\n]*)\\s*,\\s*5\\d\\d`, 'g'))) add(m.index, flow.line(u, m.index), 'the raw error message', 'low');
       }
     }

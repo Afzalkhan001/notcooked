@@ -2,6 +2,7 @@
 import path from 'node:path';
 import type { ProjectGraph } from '../graph.js';
 import type { Finding, ImportFact } from '../types.js';
+import { comesUnderOtherName } from './pynames.js';
 import { finding, type Rule } from './rule.js';
 
 const CODE = new Set(['ts', 'tsx', 'js', 'py']);
@@ -162,7 +163,7 @@ export const phantomPackage: Rule = {
       let declared: boolean;
       if (isPy) {
         if (!graph.pyDeps) continue;
-        declared = graph.pyPackageDeclared(res.pkg);
+        declared = graph.pyPackageDeclared(res.pkg) || comesUnderOtherName(graph, res.pkg);
       } else {
         if (!graph.hasManifestFor(file)) continue;
         const deps = graph.depsFor(file);

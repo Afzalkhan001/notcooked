@@ -131,6 +131,14 @@ describe('convention-break', () => {
 });
 
 describe('code helpers', () => {
+  it('keeps a block string that is an argument, and blanks docstrings', () => {
+    const q = '"""';
+    const out = maskComments(`def f(db):\n    ${q}Adds a row.${q}\n    db.execute(\n        ${q}SELECT 1${q},\n        ${q}SELECT 2${q}\n    )\n`, 'py');
+    expect(out).not.toContain('Adds a row');
+    expect(out).toContain('SELECT 1');
+    expect(out).toContain('SELECT 2');
+  });
+
   it('blanks comments but not strings, templates or regexes, keeping line numbers', () => {
     const src = 'const a = "// no"; // yes\nconst r = /\\/\\/x/; /* b\nc */ const t = `// ${a /* in */} //`;\n';
     const out = maskComments(src, 'ts');

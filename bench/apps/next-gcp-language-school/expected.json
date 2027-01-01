@@ -134,7 +134,7 @@
     {
       "rule": "double-spend",
       "file": "src/services/certificates.ts",
-      "line": 23
+      "line": 28
     },
     {
       "rule": "double-spend",

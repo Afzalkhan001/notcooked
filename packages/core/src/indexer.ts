@@ -4,7 +4,7 @@ import { loadConfig, type NotCookedConfig } from './config.js';
 import { extractFacts, FACTS_VERSION, langOf } from './parse/index.js';
 import { IndexStore } from './store.js';
 import { emptyFacts, type FileRecord } from './types.js';
-import { countLines, sha1 } from './util.js';
+import { countLines, plainText, sha1 } from './util.js';
 import { MAX_FILE_BYTES, walkProject } from './walk.js';
 
 export interface IndexStats {
@@ -70,7 +70,7 @@ export async function indexProject(root: string, opts: IndexOptions = {}): Promi
         unchanged++;
         continue;
       }
-      const text = buf.toString('utf8');
+      const text = plainText(buf.toString('utf8'));
       const facts = await extractFacts(e.path, lang, text);
       if (facts.parseError || (facts.sql?.parseErrors ?? 0) > 0) parseErrors++;
       changed.push({ rec: { path: e.path, hash, lang, size: e.size, lines: countLines(text), ignored: e.ignored, facts }, mtime: e.mtimeMs });

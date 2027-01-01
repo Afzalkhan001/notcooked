@@ -50,6 +50,9 @@ function isSent(u: Unit, family: Set<string>): boolean {
   return false;
 }
 
+/** `this.mailer` in front of `.send(`. */
+const ownerOf = (before: string) => before.replace(/[\s!?]/g, '').replace(/\.$/, '');
+
 /** The names that an expression starts from: `a` and `b` in `a.x + b`. */
 const wordsIn = (e: string): string[] => [...e.matchAll(/(?<![.\w$])[A-Za-z_$][\w$]*/g)].map((m) => m[0]);
 
@@ -67,7 +70,6 @@ export function freshIn(graph: ProjectGraph, u: Unit): Map<string, Fresh> {
   if (out) return out;
   fresh.set(u, (out = new Map()));
   if (u.text.length > TOO_LONG) return out;
-  const flow = flowOf(graph);
   const add = (name: string, f: Omit<Fresh, 'sent' | 'kind'> & { kind?: Fresh['kind']; sent?: boolean }) => {
     if (!out!.has(name)) out!.set(name, { kind: 'code', ...f, words: [name, ...f.words], sent: !!f.sent || isSent(u, familyOf(graph, u, name)) });
   };
@@ -83,7 +85,7 @@ export function freshIn(graph: ProjectGraph, u: Unit): Map<string, Fresh> {
     if (a.append && !rhs.startsWith('{') && MAKES.test(rhs) && !HASHES.test(rhs)) add(name, { words: [] });
     if (a.append || rhs.startsWith('{') || HASHES.test(rhs) || /=>\s*\{/.test(rhs.slice(0, 60))) continue;
     const call = /^(?:await\s+)?((?:[\w$]+\s*[!?]*\.\s*)*)([\w$]+)\s*\(/.exec(rhs);
-    const to = call ? unitsNamed(graph, u.file, call[2]!, call[1]!.replace(/[\s!?]/g, '').replace(/\.$/, '')) : [];
+    const to = call ? unitsNamed(graph, u.file, call[2]!, ownerOf(call[1]!)) : [];
     if (to.length === 1 && to[0] !== u && !STORES.test(rhs)) {
       const made = makesWhat(graph, to[0]!);
       if (made.value && !a.destructured) add(name, { ...made.value, words: [...made.value.words, call![2]!] });
@@ -140,10 +142,11 @@ export function freshIn(graph: ProjectGraph, u: Unit): Map<string, Fresh> {
 }
 
 /** What a function of the project hands back that it just made: the value, or the fields of an object. */
-function makesWhat(graph: ProjectGraph, u: Unit): { value?: Fresh; keys: Map<string, Fresh> } {
+function makesWhat(graph: ProjectGraph, u: Unit, depth = 0): { value?: Fresh; keys: Map<string, Fresh> } {
   const keys = new Map<string, Fresh>();
   let value: Fresh | undefined;
-  if (!MAKES.test(u.text) && !callsOf(graph, u).some((c) => MAKES_BY_NAME.test(c.name))) return { keys };
+  // `const token = longText()`: the one that makes it is often a helper of this helper.
+  if (!MAKES.test(u.text) && !callsOf(graph, u).some((c) => MAKES_BY_NAME.test(c.name) || (c.to.length === 1 && MAKES.test(c.to[0]!.text)))) return { keys };
   const fresh = freshIn(graph, u);
   for (const { expr } of returnsOf(u)) {
     const e = expr.trim();
@@ -157,6 +160,11 @@ function makesWhat(graph: ProjectGraph, u: Unit): { value?: Fresh; keys: Map<str
       const f = fresh.get(peel(e).e);
       if (f?.kind === 'code') value = f;
       else if (MAKES.test(e) && !HASHES.test(e) && !STORES.test(e)) value = { kind: 'code', words: [], sent: false };
+      else {
+        const call = depth < 2 && !HASHES.test(e) ? /^(?:await\s+)?((?:[\w$]+\s*[!?]*\.\s*)*)([\w$]+)\s*\(/.exec(e) : null;
+        const to = call && closing(e, call[0].length - 1) === e.length - 1 ? unitsNamed(graph, u.file, call[2]!, ownerOf(call[1]!)) : [];
+        if (to.length === 1 && to[0] !== u) value = makesWhat(graph, to[0]!, depth + 1).value ?? value;
+      }
     }
   }
   return { value, keys };
@@ -178,7 +186,9 @@ export interface Shown {
 const ENV = /^(?:process\.env|import\.meta\.env|Deno\.env|os\.environ)(?:\s*\.\s*(?!get\b)(\w+)|\s*\.\s*get\(\s*['"](\w+)['"][^()]*\)|\s*\[\s*['"](\w+)['"]\s*\])!?$|^os\.getenv\(\s*['"](\w+)['"][^()]*\)$/;
 /** Names that only sound secret, and keys that are made to be used in the browser. */
 const NOT_SECRET = /EXPIR|_TTL|DURATION|ALGO|ISSUER|AUDIENCE|ENABLED|VERSION|HEADER|REGION|COOKIE|PUBLIC|_ID$|_NAME$|_IN$|_LENGTH$|_LIMIT$|CLOUDINARY_API_KEY|STREAM_API_KEY|LIVEKIT_API_KEY|TINYMCE|GIPHY|TENOR|WEB3FORMS|MAPTILER|STADIA|CESIUM|PICKER|UNSPLASH_ACCESS_KEY|IMAGEKIT|VIDEOSDK|ZEGO|RAZORPAY_(?:API_)?KEY|PAYSTACK_KEY|TLDRAW|LICENSE/;
-const isSecret = (name: string) => name === '*' || (isPublicSecretName(`PUBLIC_${name.toUpperCase()}`) && !NOT_SECRET.test(name.toUpperCase()));
+/** One key for everything a service holds: a storage account, a database, a queue. None of the words above is in its name. */
+const OPENS_A_STORE = /(?:STORAGE|ACCOUNT|MASTER|SHARED|COSMOS\w*|ROOT|SERVER|MANAGEMENT|GATEWAY)_(?:PRIMARY_|SECONDARY_)?KEY$|CONNECTION_?STRING|CONN_STR/;
+const isSecret = (name: string) => name === '*' || ((isPublicSecretName(`PUBLIC_${name.toUpperCase()}`) || OPENS_A_STORE.test(name.toUpperCase())) && !NOT_SECRET.test(name.toUpperCase()));
 /** Conditions that keep something out of production. */
 const ONLY_HERE = new RegExp(`${DEV.source}|DEMO|SANDBOX|MOCK|process\\.env|os\\.(?:environ|getenv)|\\bsettings\\.|\\bexpose|\\bdev_?mode|\\btest_?mode`, 'i');
 
@@ -211,15 +221,44 @@ function envBehind(graph: ProjectGraph, u: Unit, e: string): string | undefined 
   return undefined;
 }
 
+/** What a function was called with. `return { to, text }` in a mail helper leads back to the text that its caller wrote. */
+interface Given {
+  /** The caller, and the place of the call in it. */
+  u: Unit;
+  at: number;
+  args: Map<string, string>;
+  given?: Given;
+}
+
+/** The names of the parameters, and the expression that each of them was given. */
+function handedIn(to: Unit, args: string[], lang: Unit['lang']): Map<string, string> {
+  const out = new Map<string, string>();
+  const params = to.params.filter((p) => !/^(?:self|cls)$/.test(p.names[0]?.name ?? ''));
+  let place = 0;
+  for (const a of args) {
+    const named = lang === 'py' ? /^\s*(\w+)\s*=(?!=)\s*([\s\S]+)$/.exec(a) : null;
+    const p = named ? params.find((x) => x.names[0]?.name === named[1]) : params[place++];
+    const value = (named?.[2] ?? a).trim();
+    if (!p || !value) continue;
+    if (p.names.length === 1 && !p.names[0]!.key) out.set(p.names[0]!.name, value);
+    else if (value.startsWith('{')) for (const field of splitArgs(value.slice(1, closing(value, 0)))) {
+      const kv = /^\s*["']?([\w$]+)["']?\s*(?::\s*([\s\S]+))?$/.exec(field);
+      const n = p.names.find((x) => x.key === kv?.[1]);
+      if (kv && n) out.set(n.name, (kv[2] ?? kv[1]!).trim());
+    }
+  }
+  return out;
+}
+
 /** Follows an answer to the values in it: through objects, variables, text and functions of the project. */
-export function show(graph: ProjectGraph, u: Unit, raw: string, at: number, key: string, out: Shown[], depth = 0, pick?: string): void {
+export function show(graph: ProjectGraph, u: Unit, raw: string, at: number, key: string, out: Shown[], depth = 0, pick?: string, given?: Given): void {
   if (depth > 7 || out.length > 40) return;
   const from = at + /^\s*/.exec(raw)![0].length;
   let e = raw.trim().replace(/^await\s+/, '').replace(/\s+as\s+[\w$.<>[\]]+$/, '').replace(/!$/, '');
   // `!!process.env.KEY` only says whether there is one.
   if (!e || e.length > 20_000 || /^!|^(?:Boolean|bool)\(/.test(e)) return;
   if (e.startsWith('(') && closing(e, 0) === e.length - 1) e = e.slice(1, -1).trim();
-  const again = (x: string, k = key, where = from, p = pick) => show(graph, u, x, where, k, out, depth + 1, p);
+  const again = (x: string, k = key, where = from, p = pick) => show(graph, u, x, where, k, out, depth + 1, p, given);
 
   if (/^[{[]/.test(e) && closing(e, 0) === e.length - 1) {
     let offset = from + 1;
@@ -287,7 +326,7 @@ export function show(graph: ProjectGraph, u: Unit, raw: string, at: number, key:
       }
     }
     if (/^(?:JSON\.stringify|String|str|encodeURIComponent|jsonable_encoder|model_dump)$/.test(name)) again(splitArgs(inside)[0]!, key, open);
-    else if (/^(?:jsonify|dict|JSONResponse|make_response|ORJSONResponse|Object\.assign|Response\.json|NextResponse\.json)$/.test(name)) {
+    else if (/^(?:jsonify|dict|JSONResponse|make_response|ORJSONResponse|Object\.assign|Response\.json|NextResponse\.json)$/.test(name) || (u.lang === 'py' && /^(?:JsonResponse|Http[rR]esponse|Response)$/.test(name))) {
       let offset = open;
       for (const p of splitArgs(inside)) {
         const kw = u.lang === 'py' ? /^\s*(\w+)\s*=(?!=)\s*([\s\S]+)$/.exec(p) : null;
@@ -298,13 +337,12 @@ export function show(graph: ProjectGraph, u: Unit, raw: string, at: number, key:
     else if (!tail && /^[\w$]+\.(?:toString|toJSON|toObject|to_dict|model_dump|dict)$/.test(name)) again(name.split('.')[0]!);
     else if (!tail) {
       if (MAKES_LINK.test(e)) out.push({ u, at: from, key, fresh: { kind: 'link', words: [], sent: false } });
-      const to = unitsNamed(graph, u.file, call[2]!, call[1]!.replace(/[\s!?]/g, '').replace(/\.$/, ''));
-      if (to.length !== 1 || to[0] === u) return;
-      if (MAKES.test(to[0]!.text)) {
-        const made = makesWhat(graph, to[0]!);
-        if (made.value) out.push({ u, at: from, key, fresh: { ...made.value, words: [...made.value.words, call[2]!] } });
-      }
-      for (const r of returnsOf(to[0]!)) if (/^[{]|^[\w$.]+$/.test(r.expr.trim())) show(graph, to[0]!, r.expr, r.at, key, out, depth + 2, pick);
+      const [to, ...more] = unitsNamed(graph, u.file, call[2]!, ownerOf(call[1]!));
+      if (!to || more.length || to === u) return;
+      const made = makesWhat(graph, to);
+      if (made.value) out.push({ u, at: from, key, fresh: { ...made.value, words: [...made.value.words, call[2]!] } });
+      const inner: Given = { u, at: from, args: handedIn(to, splitArgs(inside), u.lang), given };
+      for (const r of returnsOf(to)) if (/^[{]|^[\w$.]+$/.test(r.expr.trim()) || (!made.value && /^(?:await\s+)?[\w$.]+\(/.test(r.expr.trim()))) show(graph, to, r.expr, r.at, key, out, depth + 2, pick, inner);
     }
     return;
   }
@@ -313,6 +351,8 @@ export function show(graph: ProjectGraph, u: Unit, raw: string, at: number, key:
   const props = [...m[2]!.matchAll(/\w+/g)].map((x) => x[0]);
   const fresh = freshIn(graph, u).get(m[1]!);
   const wanted = props[0] ?? pick;
+  const handed = given?.args.get(m[1]!);
+  if (handed) show(graph, given!.u, handed, given!.at, props.at(-1) ?? key, out, depth + 1, wanted, given!.given);
   if (fresh) {
     if (fresh.kind === 'code' ? !props.length : fresh.kind === 'row' ? !wanted || wanted === fresh.column || wanted === 'data' : !props.length || (/^(?:properties|data)$/.test(props[0]!) && !/^(?:user|verification_type|redirect_to)$/.test(props.at(-1)!)) || /link|token|otp/.test(props.at(-1)!)) out.push({ u, at: from, key: props.at(-1) ?? key, fresh });
     return;
@@ -330,14 +370,14 @@ export function show(graph: ProjectGraph, u: Unit, raw: string, at: number, key:
   for (const a of assigned(graph, u)) {
     if (!a.names.includes(m[1]!) || a.append || a.rhs.trim() === e) continue;
     if (onlyInDev(graph, u.file, flow.line(u, a.at + /^\s*/.exec(u.text.slice(a.at, a.at + 400))![0].length))) continue;
-    if (!a.destructured) show(graph, u, a.rhs, at, key, out, depth + 1, wanted);
-    else for (const p of patterns(u.text)) if (p.rhs.trim() === a.rhs.trim()) for (const [k, n] of p.keys) if (n === m[1] && !props.length) show(graph, u, a.rhs, at, key, out, depth + 1, k);
+    if (!a.destructured) show(graph, u, a.rhs, at, key, out, depth + 1, wanted, given);
+    else for (const p of patterns(u.text)) if (p.rhs.trim() === a.rhs.trim()) for (const [k, n] of p.keys) if (n === m[1] && !props.length) show(graph, u, a.rhs, at, key, out, depth + 1, k, given);
   }
   // `body.code = code`, `data["otp"] = otp`
   for (const x of u.text.matchAll(new RegExp(`(?<![.\\w$])${esc(m[1]!)}\\s*(?:\\.\\s*([A-Za-z_]\\w*)|\\[\\s*['"](\\w+)['"]\\s*\\])\\s*=(?![=>])\\s*`, 'g'))) {
     const k = (x[1] ?? x[2])!;
     if ((wanted && wanted !== k) || onlyInDev(graph, u.file, flow.line(u, x.index))) continue;
-    show(graph, u, readExpr(u.text, x.index + x[0].length, u.lang), x.index, k, out, depth + 1);
+    show(graph, u, readExpr(u.text, x.index + x[0].length, u.lang), x.index, k, out, depth + 1, undefined, given);
   }
 }
 

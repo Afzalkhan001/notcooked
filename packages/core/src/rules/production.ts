@@ -7,9 +7,12 @@ import { isBundle, isTestFile, parseJsonc } from '../util.js';
 import { allRoutes, findNextMiddleware, handlerMethod, handlerName, helperMatches, middlewareCovers } from './auth.js';
 import { LIMITER, limitGuard, limits } from './http.js';
 import { CLOUD_WIPES, switchedOff } from './cloudwipe.js';
+import { backups } from './backups.js';
 import { callsTo, eachUnit, inString } from './injection.js';
 import { finding, type Rule } from './rule.js';
+import { AUTOMATIC, type ScriptWipe, wipedByScript } from './startedscripts.js';
 import { flowOf, type Flow, type Unit } from './taint.js';
+import { DEV_ONLY, EMPTIES, isSql, jobsOf, onRealDatabase, PIPELINE, plain, shown, startsApp, THROWAWAY, TRY_OUT, WIPES } from './wipecommands.js';
 
 // ---------------------------------------------------------------------------
 // unmetered-ai
@@ -343,21 +346,10 @@ export const lostAsync: Rule = {
 // data-wipe
 // ---------------------------------------------------------------------------
 
-/** Commands that empty or drop a database. */
-const WIPES =
-  /\bprisma\s+migrate\s+reset\b|\bprisma\s+db\s+push\b[^&|;\n]*--(?:force-reset|accept-data-loss)\b|\bsupabase\s+db\s+reset\b|\bartisan\s+(?:migrate:(?:fresh|refresh|reset)|db:wipe)\b|\b(?:rails|rake)\s+db:(?:drop|reset|schema:load|migrate:reset)\b|\bsequelize(?:-cli)?\s+db:drop\b|\btypeorm\s+(?:[^&|;\n]*\s)?schema:drop\b|\bmanage\.py\s+(?:flush|reset_db)\b|\bdropdb\s+\S|\bfirebase\s+firestore:delete\b[^&|;\n]*--all-collections\b|\bdrizzle-kit\s+push\b[^&|;\n]*--force\b/;
 const WIPE = new RegExp(`${WIPES.source}|${CLOUD_WIPES.source}`);
 const harm = (command: string) => (CLOUD_WIPES.test(command) ? 'which deletes running services together with their data, without asking.' : 'which deletes data in whatever database it is connected to.');
-const instead = (command: string) => (CLOUD_WIPES.test(command) ? 'Remove it from here. Deploying only needs the command that applies changes, for example `terraform apply` with a plan that somebody has read.' : 'Use the command that only applies new migrations (`prisma migrate deploy`, `supabase db push`, `artisan migrate --force`).');
-/** npm scripts that run by themselves on install, build, start or release. */
-const AUTOMATIC = /^(?:pre|post)?(?:install|build|start|deploy|release|publish|prepare)$|^(?:vercel-build|heroku-postbuild|render-build|railway-build|gcp-build|now-build|postdeploy|predeploy|start:prod|deploy:prod|build:prod)$/;
+const instead = (command: string) => (CLOUD_WIPES.test(command) ? 'Remove it from here. Deploying only needs the command that applies changes, for example `terraform apply` with a plan that somebody has read.' : 'Use the command that only applies new migrations (`prisma migrate deploy`, `supabase db push`, `artisan migrate --force`, `alembic upgrade head`).');
 const TEST_DATABASE = /test[-_.]?(?:db|database|url|engine|session|settings|env)|(?:db|database|engine|url|env)[-_.]?test|_test\b|sqlite|:memory:|testcontainers|MongoMemoryServer|pg-?mem|pglite|localhost|127\.0\.0\.1|\bTESTING\b/i;
-
-/** Code that empties a collection or table. */
-const EMPTIES = /\.recursiveDelete\s*\(|\.deleteMany\s*\(\s*(?:\{\s*\})?\s*\)|\bTRUNCATE\s+(?:TABLE\s+)?["`\w]|\bDROP\s+(?:TABLE|DATABASE|SCHEMA)\s+["`\w]|\.dropDatabase\s*\(|\bflush_?all\s*\(|\.objects\s*\.\s*all\s*\(\s*\)\s*\.\s*delete\s*\(|\bquery\s*\(\s*\w+\s*\)\s*\.\s*delete\s*\(\s*\)/gi;
-/** Things that are meant to be thrown away at a restart. */
-const THROWAWAY = /session|cache|token|lock|temp|tmp|queue|presence|online|socket|heartbeat|nonce|otp|draft/i;
-const DEV_ONLY = /(?:==|\bin\b)[^\n]{0,20}['"](?:dev|test|local|demo|staging)|!==?\s*['"]prod|\bTESTING\b|\bDEBUG\b|is_?(?:dev|test|local|demo)|EMULATOR|readline|\bprompt\s*\(|\binput\s*\(|\bconfirm/i;
 
 /** Deletes that run every time the app starts. */
 function* startupWipes(graph: ProjectGraph): Generator<{ file: string; line: number }> {
@@ -375,14 +367,12 @@ function* startupWipes(graph: ProjectGraph): Generator<{ file: string; line: num
     if (DEV_ONLY.test(u.text) && u.name) continue;
     for (const m of u.text.matchAll(EMPTIES)) {
       const near = u.text.slice(Math.max(0, m.index - 160), m.index + 80);
-      if (inStringOnly(u.text, m.index, m[0]) || THROWAWAY.test(near) || DEV_ONLY.test(u.text.slice(Math.max(0, m.index - 400), m.index))) continue;
+      if ((!isSql(m[0]) && inString(u.text, m.index)) || THROWAWAY.test(near) || DEV_ONLY.test(u.text.slice(Math.max(0, m.index - 400), m.index))) continue;
       yield { file: u.file, line: flow.line(u, m.index) };
       break;
     }
   }
 }
-/** SQL is written in strings; method calls are not. */
-const inStringOnly = (text: string, at: number, found: string) => !/^(?:TRUNCATE|DROP)/i.test(found) && inString(text, at);
 
 export const dataWipe: Rule = {
   id: 'data-wipe',
@@ -392,15 +382,17 @@ export const dataWipe: Rule = {
   description: 'Deploy steps, tests and settings that delete a database without asking. This is how people lost production data to an AI agent or a routine deploy.',
   run({ graph }) {
     const out: Finding[] = [];
+    /** Found by following a command into a script. */
+    const followed: { found: Finding; script: ScriptWipe }[] = [];
     const testSetup = (evidence = TEST_DATABASE) => [...graph.files.keys()].some((r) => /(^|\/)(?:vitest|jest|playwright)\.config\.|(^|\/)(?:setup|global-?setup|conftest)[\w.-]*\.|(^|\/)\.env\.test|(^|\/)(?:pytest\.ini|tox\.ini|phpunit\.xml(?:\.dist)?|pyproject\.toml)$/i.test(r) && (/\.env\.test/.test(r) || evidence.test(graph.read(r))));
     for (const w of startupWipes(graph)) out.push(finding(this, w.file, w.line, 'This runs every time the app starts and deletes everything in here, so a restart or a deploy loses real data.', 'Delete this step. If old test records have to go, remove them once, by hand, with a query that names them.', 'critical'));
     for (const [rel, f] of graph.files) {
       if (isBundle(f)) continue;
       // `node scripts/release.mjs` with `run('npx supabase db reset --linked')` in it
-      if (/(^|\/)(?:scripts?|tools|bin|deploy|ops)\/(?:[\w.-]+\/)*[\w.-]*(?:deploy|release|publish|ship|build|postinstall)[\w.-]*\.(?:[cm]?[jt]s|py)$/.test(rel) && ['ts', 'js', 'py'].includes(f.lang)) {
+      if (/(^|\/)(?:scripts?|tools|bin|deploy|ops)\/(?:[\w.-]+\/)*[\w.-]*(?:deploy|release|publish|ship|build|postinstall)[\w.-]*\.(?:[cm]?[jt]s|py)$/.test(rel) && !TRY_OUT.test(rel) && ['ts', 'js', 'py'].includes(f.lang)) {
         const text = maskComments(graph.read(rel), f.lang);
-        const m = WIPE.exec(text);
-        if (m && !/readline|\bprompt\w*\s*\(|\binput\s*\(|\bconfirm/i.test(text)) out.push(finding(this, rel, lineAt(text, m.index), `Every run of this script executes \`${m[0].trim()}\`, ${harm(m[0])}`, instead(m[0]), 'critical'));
+        const m = WIPE.exec(plain(text));
+        if (m && !/readline|\bprompt\w*\s*\(|\binput\s*\(|\bconfirm/i.test(text)) out.push(finding(this, rel, lineAt(text, m.index), `Every run of this script executes \`${shown(m[0])}\`, ${harm(m[0])}`, instead(m[0]), 'critical'));
       }
       if (/(^|\/)package\.json$/.test(rel)) {
         const raw = graph.read(rel);
@@ -408,17 +400,27 @@ export const dataWipe: Rule = {
         for (const [name, command] of Object.entries(scripts)) {
           const own = String(command);
           // One level of `npm run other`.
-          const inner = [...own.matchAll(/\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?([\w:-]+)/g)].map((m) => String(scripts[m[1]!] ?? '')).join(' ; ');
-          const m = WIPE.exec(own) ?? WIPE.exec(inner);
-          if (!m || !AUTOMATIC.test(name)) continue;
-          out.push(finding(this, rel, lineAt(raw, Math.max(0, raw.indexOf(`"${name}"`, raw.indexOf('"scripts"')))), `The "${name}" script runs by itself and includes \`${m[0].trim()}\`, ${harm(m[0])}`, `${instead(m[0])} Keep the command that deletes in a script of its own that nobody runs by accident.`, 'critical'));
+          const other = [...own.matchAll(/\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?([\w:-]+)/g)].map((m) => String(scripts[m[1]!] ?? '')).join(' ; ');
+          if (!AUTOMATIC.test(name)) continue;
+          const m = WIPE.exec(own) ?? WIPE.exec(other);
+          const script = m ? undefined : wipedByScript(graph, own);
+          const what = m ? `includes \`${shown(m[0])}\`, ${harm(m[0])}` : script && `${script.text}, ${harm('')}`;
+          if (!what) continue;
+          const found = finding(this, rel, lineAt(raw, Math.max(0, raw.indexOf(`"${name}"`, raw.indexOf('"scripts"')))), `The "${name}" script runs by itself and ${what}`, `${instead(m?.[0] ?? '')} Keep the command that deletes in a script of its own that nobody runs by accident.`, 'critical');
+          if (script) followed.push({ found, script });
+          else out.push(found);
         }
-      } else if (/(^|\/)(?:Dockerfile[\w.-]*|[\w.-]*\.Dockerfile|Procfile|railway\.(?:json|toml)|render\.ya?ml|vercel\.json|netlify\.toml|fly\.toml|nixpacks\.toml|(?:docker-?)?(?:entrypoint|start|deploy|release|build)[\w.-]*\.sh)$|(^|\/)\.github\/workflows\/[^/]+\.ya?ml$/i.test(rel)) {
+      } else if (PIPELINE.test(rel) || startsApp(rel, () => graph.read(rel))) {
         const text = graph.read(rel).replace(/(^|\s)#[^\n]*/g, (s) => s.replace(/[^\n]/g, ' '));
-        // Pipelines usually reset a throwaway database; a secret address is a real one.
-        if (/\.github\//.test(rel) && !/secrets\.\w*(?:DATABASE|DB|POSTGRES|SUPABASE|MYSQL|DIRECT)\w*/i.test(text)) continue;
-        const m = (/\.github\//.test(rel) ? WIPES : WIPE).exec(text) ?? (/deploy|release|prod/i.test(rel) && !/\.github\//.test(rel) ? /\bdocker(?:-| )compose\b[^&|;\n]*\bdown\b[^&|;\n]*(?:\s-v\b|--volumes\b)|\bdocker\s+volume\s+(?:rm|prune)\b/.exec(text) : null);
-        if (m) out.push(finding(this, rel, lineAt(text, m.index), `Every run of this file executes \`${m[0].trim()}\`, ${harm(m[0])}`, instead(m[0]), 'critical'));
+        // Pipelines usually reset a throwaway database.
+        const pipeline = PIPELINE.test(rel);
+        for (const job of pipeline ? jobsOf(rel, text).filter((x) => onRealDatabase(rel, x)) : [{ at: 0, text }]) {
+          const command = plain(job.text);
+          const m = (pipeline ? WIPES : WIPE).exec(command) ?? (!pipeline && /deploy|release|prod/i.test(rel) ? /\bdocker(?:-| )compose\b[^&|;\n]*\bdown\b[^&|;\n]*(?:\s-v\b|--volumes\b)|\bdocker\s+volume\s+(?:rm|prune)\b/.exec(command) : null);
+          const script = m ? undefined : wipedByScript(graph, job.text);
+          if (m) out.push(finding(this, rel, lineAt(text, job.at + m.index), `Every run of this file executes \`${shown(m[0])}\`, ${harm(m[0])}`, instead(m[0]), 'critical'));
+          else if (script) followed.push({ script, found: finding(this, rel, lineAt(text, job.at + script.at), `Every run of this file ${script.text}, ${harm('')}`, instead(''), 'critical') });
+        }
       }
       if (/\.sh$|(^|\/)(?:Dockerfile|Makefile)[\w.-]*$|(^|\/)\.github\/workflows\//.test(rel)) {
         const text = graph.read(rel).replace(/(^|\s)#[^\n]*/g, (s) => s.replace(/[^\n]/g, ' '));
@@ -465,7 +467,9 @@ export const dataWipe: Rule = {
         out.push(finding(this, rel, lineAt(text, m.index), 'The app drops and recreates its tables when this runs, so every restart deletes the data.', 'Use migrations to change tables (Alembic, Prisma Migrate, Sequelize migrations), and keep resets in a script only developers run.', 'critical'));
       }
     }
-    out.push(...switchedOff(this, graph));
+    // One wipe is reported once: where the data is deleted, if that place is reported already.
+    out.push(...followed.filter((x) => !out.some((f) => f.file === x.script.file && f.line === x.script.line)).map((x) => x.found));
+    out.push(...switchedOff(this, graph), ...backups(this, graph));
     return out;
   },
 };

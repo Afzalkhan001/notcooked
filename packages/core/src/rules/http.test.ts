@@ -1,6 +1,6 @@
 // Web-surface rules: a bug case and a clean case each.
 import { afterAll, describe, expect, it } from 'vitest';
-import { cleanupProjects, findings, NEXT_PKG } from '../test-helpers.js';
+import { cleanupProjects, findings, NEXT_PKG, workDone } from '../test-helpers.js';
 
 afterAll(cleanupProjects);
 
@@ -47,6 +47,51 @@ describe('open-redirect', () => {
       ['open-redirect'],
     );
     expect(fs).toEqual([]);
+  });
+
+  it('reads the pattern that an address has to pass', async () => {
+    const out = (check: string) => ({ 'package.json': EXPRESS_PKG, 'server.js': `const express = require('express');\nconst app = express();\nconst INSIDE = /^\\/app(?:\\/[\\w-]+)*$/;\napp.post('/login', (req, res) => {\n  const next = String(req.body.next ?? '');\n  ${check}\n});\n` });
+    for (const fine of [
+      "res.redirect(/^\\/account(\\/[\\w-]+)*$/.test(next) ? next : '/account');",
+      "res.redirect(INSIDE.test(next) ? next : '/');",
+      "if (!next.match(/^\\/(?:orders|account)\\b/)) return res.redirect('/');\n  res.redirect(next);",
+      "res.redirect(/^\\/help\\/[\\w-]+\\.html$/.test(next) ? next : '/help');",
+      "if (!next.startsWith('/') || /^\\/[/\\\\]/.test(next)) return res.redirect('/');\n  res.redirect(next);",
+    ]) expect([fine, at(await findings(out(fine), ['open-redirect']))]).toEqual([fine, []]);
+    for (const open of [
+      "res.redirect(/^\\/.*$/.test(next) ? next : '/');",
+      "res.redirect(/\\/account/.test(next) ? next : '/');",
+      "res.redirect(/^https?:\\/\\/[\\w.-]+/.test(next) ? next : '/');",
+      // "//evil.com/x.html" ends like that too.
+      "res.redirect(/^\\/.*\\.html$/.test(next) ? next : '/');",
+      "res.redirect(next.match(/^(\\/\\S*\\/done)$/) ? next : '/');",
+    ]) expect([open, at(await findings(out(open), ['open-redirect']))]).toEqual([open, ['server.js:6']]);
+    const flask = (pattern: string) => ({ 'requirements.txt': 'flask\n', 'app.py': `import re\nfrom flask import Flask, redirect, request\napp = Flask(__name__)\n\n@app.post("/login")\ndef login():\n    target = request.form.get("next", "")\n    if re.fullmatch(${pattern}, target):\n        return redirect(target)\n    return redirect("/")\n` });
+    expect(at(await findings(flask('r"/staff(/[a-z0-9-]+)*"'), ['open-redirect']))).toEqual([]);
+    expect(at(await findings(flask('r"/\\S*"'), ['open-redirect']))).toEqual(['app.py:9']);
+    expect(at(await findings(flask('r"/\\S*/done"'), ['open-redirect']))).toEqual(['app.py:9']);
+  });
+
+  it('knows a name taken out of the request, also next to a very long line', { timeout: 30_000 }, async () => {
+    const page = (take: string) => ({ 'package.json': EXPRESS_PKG, 'server.js': `const express = require('express');\nconst app = express();\napp.get('/out', (req, res) => {\n  ${take}\n  show({ ${'next, '.repeat(60_000)}});\n  res.redirect(next);\n});\n` });
+    const started = workDone();
+    expect(at(await findings(page('const { tab, next } = req.query;'), ['open-redirect']))).toEqual(['server.js:6']);
+    expect(at(await findings(page('const { tab } = req.query, next = placeOf(tab);'), ['open-redirect']))).toEqual([]);
+    expect(workDone() - started).toBeLessThan(6_000);
+  });
+
+  it('looks into the helper that the address goes through', async () => {
+    const page = (helper: string) => ({
+      'package.json': NEXT_PKG,
+      'src/links.ts': helper,
+      'src/SignIn.tsx': "import { afterwards } from './links';\nexport function SignIn() {\n  const [query] = useSearchParams();\n  const done = () => window.location.assign(afterwards(query.get('next')));\n  return <button onClick={done}>Go</button>;\n}\n",
+    });
+    expect(at(await findings(page("export function afterwards(next: string | null) {\n  const url = new URL(next ?? '/', window.location.origin);\n  return url.origin === window.location.origin ? url.href : '/';\n}\n"), ['open-redirect']))).toEqual([]);
+    expect(at(await findings(page("export const afterwards = (next: string | null) => (next && next.startsWith('/') && !next.startsWith('//') ? next : '/');\n"), ['open-redirect']))).toEqual([]);
+    expect(at(await findings(page("export function afterwards(next: string | null) {\n  return next?.trim() || '/';\n}\n"), ['open-redirect']))).toEqual(['src/SignIn.tsx:4']);
+    const flask = (helper: string) => ({ 'requirements.txt': 'flask\n', 'places.py': helper, 'app.py': 'from flask import Flask, redirect, request\nfrom places import local\napp = Flask(__name__)\n\n@app.post("/login")\ndef login():\n    target = local(request.args.get("next"))\n    return redirect(target)\n' });
+    expect(at(await findings(flask('from urllib.parse import urlsplit\n\ndef local(target):\n    parts = urlsplit(target or "")\n    if parts.scheme or parts.netloc or not parts.path.startswith("/"):\n        return "/"\n    return parts.path\n'), ['open-redirect']))).toEqual([]);
+    expect(at(await findings(flask('def local(target):\n    return target or "/"\n'), ['open-redirect']))).toEqual(['app.py:8']);
   });
 });
 
@@ -157,6 +202,16 @@ describe('limits made by a helper of the project', () => {
     const rules = ['no-rate-limit', 'unmetered-ai'];
     expect(await findings(app("perUser('chat', 20, 10 * 60 * 1000)"), rules)).toEqual([]);
     expect(await findings(app('logger("chat", 20)'), rules)).toHaveLength(2);
+  });
+
+  it('follows a limit into the file that makes it', async () => {
+    const app = (made: string) => ({
+      'package.json': '{ "dependencies": { "express": "5", "express-rate-limit": "8" } }',
+      'src/limits.ts': `import rateLimit from 'express-rate-limit';\nfunction allow(minutes: number, max: number) {\n  return rateLimit({ windowMs: minutes * 60_000, limit: max });\n}\nfunction note(a: number, b: number) {\n  return (req, res, next) => { console.log(a, b); next(); };\n}\nexport const tries = ${made};\n`,
+      'src/auth.ts': "import { Router } from 'express';\nimport { tries } from './limits';\nexport const authRoutes = Router();\nauthRoutes.post('/login', tries, async (req, res) => { res.json(await check(req.body.email, req.body.password)); });\n",
+    });
+    expect(await findings(app('allow(15, 10)'), ['no-rate-limit'])).toEqual([]);
+    expect(await findings(app('note(15, 10)'), ['no-rate-limit'])).toHaveLength(1);
   });
 
   it('accepts a cap on wrong codes', async () => {

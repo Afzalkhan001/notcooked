@@ -2,9 +2,9 @@
 import path from 'node:path';
 import { parseDecisions, parseHumanConventions, readBrain } from '../brain.js';
 import { lineAt, maskComments } from '../code.js';
-import type { ProjectGraph } from '../graph.js';
 import type { FileRecord, Finding, SymbolFact } from '../types.js';
 import { isTestFile } from '../util.js';
+import { startedByPath } from './entrypoints.js';
 import { finding, type Rule } from './rule.js';
 
 const CODE = new Set(['ts', 'tsx', 'js', 'py']);
@@ -54,16 +54,6 @@ export const duplicateFunction: Rule = {
 const ENTRY =
   /(^|\/)(page|layout|route|loading|error|not-found|template|default|middleware|proxy|global-error|opengraph-image|twitter-image|icon|apple-icon|sitemap|robots|manifest|instrumentation|instrumentation-client|index|main|server|app|App\.(?:native|web)|cli|worker|_app|_document|\+[\w.]+|root|entry[\w.-]*|mdx-components)\.[cm]?[jt]sx?$|\.config\.[cm]?[jt]s$|(^|\/)(scripts?|bin|public|pages|routes|functions|migrations|cypress|\.storybook)\//;
 
-/** Functions that a cloud config starts by path and name, as in `handler: src/jobs/nightly.run`. */
-function startedByConfig(graph: ProjectGraph): Array<{ path: string; name: string }> {
-  const out: Array<{ path: string; name: string }> = [];
-  for (const rel of graph.files.keys()) {
-    if (!/\.(?:ya?ml|tf)$/.test(rel)) continue;
-    for (const m of graph.read(rel).matchAll(/^[ \t]*["']?handler["']?[ \t]*[:=][ \t]*["']?([\w./-]+)\.([\w$]+)["']?[ \t]*(?:#.*)?$/gim)) out.push({ path: m[1]!.replace(/^(?:\.\/)?(?:(?:dist|build|out)\/)?/, ''), name: m[2]! });
-  }
-  return out;
-}
-
 export const deadExport: Rule = {
   id: 'dead-export',
   family: 'slop',
@@ -74,22 +64,19 @@ export const deadExport: Rule = {
     const native = graph.anyDep(/^(?:expo|react-native)$/);
     // Specifiers NotCooked cannot resolve might be the users we are looking for.
     const unknown = new Set<string>();
-    const mentioned = new Set<string>();
     for (const [rel, f] of graph.files) {
-      if (f.lang === 'json' && path.posix.basename(rel) === 'package.json') for (const m of graph.read(rel).matchAll(/([\w.-]+)\.[cm]?[jt]sx?\b/g)) mentioned.add(m[1]!);
       if (!['ts', 'tsx', 'js'].includes(f.lang)) continue;
       for (const imp of f.facts.imports) if (graph.resolve(rel, imp).kind === 'unknown') unknown.add(path.posix.basename(imp.source).replace(/\.[a-z]+$/, ''));
     }
-    const started = startedByConfig(graph);
     const out: Finding[] = [];
     for (const [rel, f] of graph.files) {
       if (!['ts', 'tsx', 'js'].includes(f.lang) || isTestFile(rel) || GENERATED.test(rel) || ENTRY.test(rel) || (native && /(^|\/)App\.[jt]sx?$/.test(rel)) || (f.facts.opaqueExports && !f.facts.commonjs) || f.facts.parseError) continue;
       const stem = path.posix.basename(rel).replace(/\.[cm]?[jt]sx?$/, '');
-      if (unknown.has(stem) || mentioned.has(stem)) continue;
-      const own = `/${rel.replace(/\.[cm]?[jt]sx?$/, '')}`;
-      const byConfig = new Set(started.filter((s) => own.endsWith(`/${s.path}`)).map((s) => s.name));
+      if (unknown.has(stem)) continue;
+      const started = startedByPath(graph).get(rel);
+      if (started === 'all') continue;
       const dead = unusedExports(graph.importersOf(rel), f).filter((s) => {
-        if (byConfig.has(s.name)) return false;
+        if (started?.has(s.name)) return false;
         // Used in its own file: the code is alive, only the `export` is spare.
         let text = maskComments(graph.read(rel), f.lang);
         if (f.facts.commonjs) text = text.replace(/\bmodule\.exports\s*=\s*\{[^}]*\}/, '');
@@ -98,7 +85,7 @@ export const deadExport: Rule = {
       if (!dead.length) continue;
       const names = dead.map((s) => s.name);
       const shown = names.slice(0, 5).join(', ') + (names.length > 5 ? ` and ${names.length - 5} more` : '');
-      const whole = !graph.importersOf(rel).length;
+      const whole = !started && !graph.importersOf(rel).length;
       out.push(
         finding(
           this,

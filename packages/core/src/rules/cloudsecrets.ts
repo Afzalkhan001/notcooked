@@ -19,7 +19,10 @@ const EVERYONE = 'everyone who can read this repository, now or later,';
 
 const squash = (name: string) => name.replace(/[^a-z\d]/gi, '').toLowerCase();
 const isPassword = (name: string) => /(?:password|passwd|passphrase|pwd|secretstring|secretdata)$/.test(squash(name)) || /(?:^|[-_.])pass$/i.test(name) || /[a-z]Pass$/.test(name);
-const isKey = (name: string) => /(?:secret|token|apikey|accesskey|secretkey|privatekey|signingkey|encryptionkey|servicerolekey|masterkey|plaintextvalue)$/.test(squash(name)) && !/^(?:VITE|REACT_APP|GATSBY)_|public|publishable|anon|site_?key|firebase|maps|search|sentry|posthog/i.test(name);
+const PUBLIC = /^(?:VITE|REACT_APP|GATSBY)_|public|publishable|anon|site_?key|firebase|maps|search|sentry|posthog/i;
+const isKey = (name: string) => /(?:secret|token|apikey|accesskey|secretkey|privatekey|signingkey|encryptionkey|servicerolekey|masterkey|plaintextvalue)$/.test(squash(name)) && !PUBLIC.test(name);
+/** Any other variable such as `PRINTER_KEY`. Many are the name of a place in a store, or known to every browser, so only a made-up value tells. */
+const isOtherKey = (name: string) => /^[A-Z][A-Z\d_]*_KEY$/.test(name) && !/(?:CACHE|PARTITION|SORT|OBJECT|PRIMARY|FOREIGN|ROUTING|EVENT|MESSAGE|QUEUE|TOPIC|GROUP|STORAGE|BUCKET|PROJECT|FEATURE|FLAG|LOOKUP|INDEX|I18N|TRANSLATION|APP|CLIENT)_KEY$/.test(name) && !PUBLIC.test(name);
 
 /** Variables, references to a vault, values that AWS KMS or Sealed Secrets encrypted, and words that stand for a value. */
 const STAND_IN =
@@ -31,7 +34,9 @@ const isWords = (v: string) => /^(?:[a-z]+|\d+)(?:[-_./](?:[a-z]+|\d+))+$/i.test
 
 const passwordLike = (v: string) => v.length >= 6 && !/\s/.test(v) && !STAND_IN.test(v) && !isName(v) && (/\d|\W|[a-z][A-Z]/.test(v) || v.length >= 16);
 const keyLike = (v: string) => v.length >= 16 && !/\s/.test(v) && !STAND_IN.test(v) && !isName(v) && !isWords(v) && /\d/.test(v) && /[a-z]/i.test(v) && entropy(v) >= 3.3 && !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$|^pk[._]|^AIza/i.test(v);
-const isSecret = (name: string, value: string) => (isPassword(name) ? passwordLike(value) : isKey(name) && keyLike(value));
+/** `Copper-Window-4821`: words and a number, as people make up a key. Names of things are written small, hold a word such as `Prod`, or end in a year. */
+const isPhrase = (v: string) => /^(?:[A-Z][a-z]{2,}[-_.]?){2,6}\d{3,8}[!?.]?$/.test(v) && !/(?<!\d)(?:19|20)\d\d[!?.]?$|prod|stag|vault|cert|sign|version|primary|default/i.test(v) && !STAND_IN.test(v) && !/passw|secret|token|key|cred/i.test(v);
+const isSecret = (name: string, value: string) => (isPassword(name) ? passwordLike(value) : isKey(name) ? keyLike(value) || isPhrase(value) : isOtherKey(name) && isPhrase(value));
 const random = (v: string) => entropy(v) >= 4;
 
 // ---- Forms that cannot be anything else ----
@@ -191,23 +196,40 @@ function named(n: Node, name: string, out: Array<{ name: string; at: Node }> = [
 const HOSTING = /(^|\/)(?:group|host)_vars\/.*\.ya?ml$|(^|\/)(?:values|samconfig|wrangler|vercel|now|railway|netlify|fly|render|koyeb|apprunner|serverless|app(?=\.ya?ml)|appsettings|secrets|compose|docker-compose|task-?def(?:inition)?|Pulumi|kustomization|amplify)[\w.-]*\.(?:toml|jsonc?|ya?ml)$/i;
 const TEMPLATE = /\bAWS::\w+::|"ParameterKey"|deployment(?:Template|Parameters)\.json#|"containerDefinitions"/;
 const WORD = /passw|pwd|pass\b|secret|token|key/i;
+/** Files that start programs on a server, and code that describes one. */
+const STARTS = /(^|\/)(?:ecosystem|pm2|processes)(?:\.[\w-]+)*\.(?:[cm]?js|json)$/;
+const DESCRIBES = /(^|\/)(?:serverless|sst\.config)\.[cm]?[jt]s$/;
+const IN_CODE = /['"](?:aws-cdk-lib|@pulumi\/|cdktf)|^[ \t]*(?:from|import)[ \t]+(?:aws_cdk|pulumi|cdktf)/m;
+
+/** The variables that code hands to a program: `env: { … }`, `environment={ … }`. Not the block for development. */
+function variablesIn(text: string, lang: string): Array<{ name: string; at: Node }> {
+  const code = maskComments(text, lang);
+  return [...code.matchAll(/(?<![\w$.])["']?(?:env(?!_(?:dev|local|test))(?:_\w{1,30})?|environment|variables)["']?\s*[:=]\s*(?=\{)/g)].flatMap((m) => {
+    const start = m.index + m[0].length;
+    const all = named(readObject(code, start, lineAt(code, start)), '').filter(({ at }) => at.quoted);
+    return all.some(({ name, at }) => name === 'NODE_ENV' && /^(?:dev|local|test)/.test(at.text ?? '')) ? [] : all;
+  });
+}
 
 function settingsOf(graph: ProjectGraph, file: string, text: string): Array<{ name: string; at: Node }> {
-  if (!WORD.test(text) || /^\s*["']?sops["']?\s*:/m.test(text)) return [];
+  if (!WORD.test(text) || /^[ \t]*["']?sops["']?\s*:/m.test(text)) return [];
   if (/\.(?:tf|tofu|tfvars|hcl)$/.test(file)) return named(readHcl(text), '').filter(({ at }) => at.quoted || /^(?:var|local)\./.test(at.text ?? ''));
   if (/\.bicep(?:param)?$/.test(file)) {
     const out = resources(graph).filter((r) => r.file === file).flatMap((r) => named(r.outer, ''));
     for (const m of text.matchAll(/^[ \t]*(?:(?:param|var)\s+(\w+)[^\n=]*=\s*(?=')|module\s+\w+\s+'[^'\n]*'\s*=\s*(?=\{))/gm)) out.push(...named(readObject(text, m.index + m[0].length, lineAt(text, m.index + m[0].length)), m[1] ?? ''));
     return out.filter(({ at }) => at.quoted);
   }
+  const { lang } = graph.files.get(file)!;
+  if (['ts', 'tsx', 'js', 'py'].includes(lang)) return (STARTS.test(file) ? /\bapps\b/ : DESCRIBES.test(file) ? /./ : IN_CODE).test(text) ? variablesIn(text, lang) : [];
   if (/\.config$/i.test(file)) return [...text.matchAll(/<add\s+key="([^"]+)"\s+value="([^"]*)"/gi)].map((m) => ({ name: m[1]!, at: { line: lineAt(text, m.index), text: m[2]! } }));
   if (!/\.(?:toml|jsonc?|ya?ml|template)$/.test(file) || /(^|\/)\.github\//.test(file)) return [];
   // Most compose files are for one developer’s computer, and the values of a Helm chart are only what it starts with.
-  if (HOSTING.test(file) ? /compose|(^|\/)values[^/]*$/i.test(file) && !/prod|live|deploy|staging/i.test(file) : !TEMPLATE.test(text) && !/\.(?:tf|tfvars)\.json$/.test(file)) return [];
+  if (HOSTING.test(file) ? /compose|(^|\/)values[^/]*$/i.test(file) && !/prod|live|deploy|staging/i.test(file) : !(STARTS.test(file) && /"apps"/.test(text)) && !TEMPLATE.test(text) && !/\.(?:tf|tfvars)\.json$/.test(file)) return [];
   return (/\.toml$/.test(file) ? [readHcl(text)] : /\.jsonc?$/.test(file) ? [readJson(text)] : readYaml(text)).flatMap((doc) => (str(doc, 'apiVersion') && !/^Kustomization$/.test(str(doc, 'kind')) ? [] : named(doc, ''))); // Kubernetes has its own part
 }
 
 const MOVE: Array<[RegExp, string]> = [
+  [STARTS, 'Then keep it in a file on the server that git ignores, and let the program read it there (`node --env-file=.env`), or fetch it from a vault.'],
   [/\.(?:tf|tofu|tfvars|hcl)$|\.tf(?:vars)?\.json$/, 'Then let the cloud make the password itself (`manage_master_user_password = true` on AWS), or hand it over during the deploy as `TF_VAR_…`, with no default in the files.'],
   [/\.bicep(?:param)?$/, 'Then make it a `@secure()` parameter without a default and fill it from Key Vault with `getSecret()`.'],
   [/\.(?:sh|bash|zsh|ps1|mk)$|(^|\/)(?:Makefile|justfile|package\.json)$|(^|\/)\.(?:github|circleci)\//, 'Then take it from a variable that is filled outside the repository, for example `"$DB_PASSWORD"` from the secrets of your pipeline.'],
@@ -233,7 +255,7 @@ function settings(graph: ProjectGraph, file: string, found: Array<{ name: string
   const lines = graph.lines(file);
   const held: Array<{ name: string; line: number; note: string }> = [];
   for (const { name, at } of found) {
-    if (!isPassword(name) && !isKey(name)) continue;
+    if (!isPassword(name) && !isKey(name) && !isOtherKey(name)) continue;
     let value: Node | undefined = at;
     if (!at.quoted && /^(?:var|local)\.[\w-]+$/.test(at.text ?? '')) {
       // A variable with a name like this is reported where it is set.

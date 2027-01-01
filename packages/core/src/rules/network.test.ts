@@ -97,6 +97,57 @@ describe('open-port: Azure and Google Cloud', () => {
   });
 });
 
+describe('open-port: rules that are made from a list', () => {
+  const nets = (cidr: string) => `[\n    { name = "office", cidr = "203.0.113.4/32" },\n    { name = "all", cidr = "${cidr}" },\n  ]`;
+
+  it('reports the entry of the list that opens the database', async () => {
+    const sql = 'resource "google_sql_database_instance" "db" {\n  settings {\n    ip_configuration {\n      dynamic "authorized_networks" {\n        for_each = var.nets\n        iterator = net\n        content {\n          value = net.value.cidr\n        }\n      }\n    }\n  }\n}\nvariable "nets" {\n  default = NETS\n}\n';
+    expect(await tf(sql.replace('NETS', nets('0.0.0.0/0')))).toEqual(['infra/main.tf:17 high']);
+    expect(await tf(sql.replace('NETS', nets('198.51.100.7/32')))).toEqual([]);
+    expect(await tf(sql.replace('  default = NETS\n', ''))).toEqual([]);
+
+    const azure = 'variable "nets" {}\nresource "azurerm_postgresql_flexible_server_firewall_rule" "r" {\n  for_each = { for n in var.nets : n.name => n }\n  start_ip_address = each.value.first\n  end_ip_address = each.value.last\n}\n';
+    const call = (last: string, dir = 'infra') => ({ [`${dir}/main.tf`]: `module "db" {\n  source = "${'../'.repeat(dir.split('/').length - 1) || './'}db"\n  nets = [\n    { name = "office", first = "203.0.113.4", last = "203.0.113.4" },\n    { name = "x", first = "0.0.0.0", last = "${last}" },\n  ]\n}\n` });
+    expect(await at({ 'infra/db/main.tf': azure, ...call('255.255.255.255') })).toEqual(['infra/main.tf:5 high']);
+    expect(await at({ 'infra/db/main.tf': azure, ...call('0.0.0.0') })).toEqual(['infra/main.tf:5 low']);
+    expect(await at({ 'infra/db/main.tf': azure, ...call('0.0.0.9') })).toEqual([]);
+    // The module is for live use too, but only the practice set-up opens it.
+    expect(await at({ 'infra/db/main.tf': azure, ...call('255.255.255.255', 'infra/dev') })).toEqual([]);
+  });
+
+  it('looks at every caller of a module, and at each place once', async () => {
+    const db = { 'infra/db/main.tf': 'variable "allowed" {\n  default = ["10.0.0.0/8"]\n}\nvariable "open" {\n  default = false\n}\nresource "aws_security_group_rule" "in" {\n  type = "ingress"\n  from_port = 3306\n  to_port = 3306\n  protocol = "tcp"\n  cidr_blocks = var.allowed\n}\nresource "aws_db_instance" "db" {\n  publicly_accessible = var.open\n}\n' };
+    expect(await at({ ...db, 'infra/places.tf': 'module "db" {\n  for_each = {\n    paris = ["10.0.0.0/8"]\n    oslo  = ["0.0.0.0/0"]\n  }\n  source = "./db"\n  allowed = each.value\n}\n' })).toEqual(['infra/places.tf:4 high']);
+    const calls = (cidr: string, open: string) => ({ 'infra/main.tf': `module "a" {\n  source = "./db"\n}\nmodule "b" {\n  source = "./db"\n  allowed = ["${cidr}"]\n  open = ${open}\n}\nmodule "c" {\n  source = "./db"\n  allowed = ["10.1.0.0/16"]\n}\n` });
+    expect(await at({ ...db, ...calls('0.0.0.0/0', 'true') })).toEqual(['infra/main.tf:6 high', 'infra/main.tf:7 high']);
+    expect(await at({ ...db, ...calls('10.2.0.0/16', 'false') })).toEqual([]);
+    expect(await at({ 'infra/db/main.tf': db['infra/db/main.tf'].replace('= var.open', '= true'), ...calls('10.2.0.0/16', 'false') })).toEqual(['infra/db/main.tf:15 medium']);
+  });
+
+  it('is silent about entries that the loop leaves out, and about the file for developers', async () => {
+    expect(await tf('variable "nets" {\n  default = [\n    { name = "office", cidr = "203.0.113.4/32", db = true },\n    { name = "web", cidr = "0.0.0.0/0", db = false },\n  ]\n}\nresource "aws_vpc_security_group_ingress_rule" "db" {\n  for_each = { for n in var.nets : n.name => n if n.db }\n  cidr_ipv4 = each.value.cidr\n  from_port = 5432\n  to_port = 5432\n  ip_protocol = "tcp"\n}\n')).toEqual([]);
+    const ranges = (place: string, end: string) => ({ [`infra/db.${place}.bicepparam`]: `using './db.bicep'\nparam ranges = [\n  { name: 'all', on: true, a: '0.0.0.0', b: '${end}' }\n]\n` });
+    const db = (filter: string) => ({ 'infra/db.bicep': `param ranges array = []\nresource r 'Microsoft.DBforPostgreSQL/flexibleServers/firewallRules@2024-08-01' = [for x in ranges: ${filter}{\n  name: x.name\n  properties: { startIpAddress: x.a, endIpAddress: x.b }\n}]\n` });
+    expect(await at({ ...db(''), ...ranges('prod', '255.255.255.255') })).toEqual(['infra/db.prod.bicepparam:3 high']);
+    expect(await at({ ...db(''), ...ranges('dev', '255.255.255.255') })).toEqual([]);
+    expect(await at({ ...db('if (x.on) '), ...ranges('prod', '255.255.255.255') })).toEqual([]);
+  });
+
+  it('reads groups of rules in Terraform, Bicep and ARM', async () => {
+    const sg = (rules: string) => tf(`locals {\n  rules = ${rules}\n}\nresource "aws_security_group" "x" {\n  dynamic "ingress" {\n    for_each = local.rules\n    content {\n      from_port = ingress.value.port\n      to_port = ingress.value.port\n      protocol = "tcp"\n      cidr_blocks = ingress.value.from\n    }\n  }\n}\n`);
+    expect(await sg('[\n    { port = 443, from = ["0.0.0.0/0"] },\n    { port = 5432, from = ["0.0.0.0/0"] },\n  ]')).toEqual(['infra/main.tf:4 high']);
+    expect(await sg('{\n    web = { port = 443, from = ["0.0.0.0/0"] }\n    db  = { port = 5432, from = ["10.0.0.0/8"] }\n  }')).toEqual([]);
+
+    const nsg = (rule: string) => at({ 'infra/net.bicep': "param open array = []\nresource nsg 'Microsoft.Network/networkSecurityGroups@2023-05-01' = {\n  name: 'web'\n  properties: {\n    securityRules: [for (r, i) in open: {\n      name: r.name\n      properties: { direction: 'Inbound', access: 'Allow', protocol: 'Tcp', sourceAddressPrefix: r.from, destinationPortRange: string(r.port), priority: i }\n    }]\n  }\n}\n".replace('string(r.port)', 'r.port'), 'infra/main.bicep': `module net 'net.bicep' = {\n  name: 'net'\n  params: {\n    open: [\n      { name: 'web', from: '*', port: '443' }\n      ${rule}\n    ]\n  }\n}\n` });
+    expect(await nsg("{ name: 'rdp', from: '*', port: '3389' }")).toEqual(['infra/main.bicep:6 high']);
+    expect(await nsg("{ name: 'rdp', from: '10.0.0.0/8', port: '3389' }")).toEqual([]);
+
+    const arm = (end: string) => at({ 'azuredeploy.json': `{\n  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",\n  "parameters": { "nets": { "type": "array", "defaultValue": [\n    { "a": "203.0.113.4", "b": "203.0.113.4" },\n    { "a": "0.0.0.0", "b": "${end}" }\n  ] } },\n  "resources": [{ "type": "Microsoft.Sql/servers/firewallRules", "name": "x", "copy": { "name": "r", "count": "[length(parameters('nets'))]" },\n    "properties": { "startIpAddress": "[parameters('nets')[copyIndex()].a]", "endIpAddress": "[parameters('nets')[copyIndex()].b]" } }]\n}` });
+    expect(await arm('255.255.255.255')).toEqual(['azuredeploy.json:5 high']);
+    expect(await arm('0.0.0.4')).toEqual([]);
+  });
+});
+
 describe('open-port: containers', () => {
   const compose = (service: string, file = 'docker-compose.yml', beside = '') => at({ [file]: `services:\n  db:\n${service.replace(/^/gm, '    ')}\n${beside}` });
 
@@ -109,6 +160,34 @@ describe('open-port: containers', () => {
     expect(await compose(pg, 'docker-compose.yml', '  proxy:\n    image: caddy:2\n    ports: ["80:80"]\n')).toEqual(['docker-compose.yml:7 high']);
     expect(await compose(pg)).toEqual(['docker-compose.yml:7 low']);
     for (const file of ['docker-compose.dev.yml', 'docker-compose.override.yml', '.devcontainer/docker-compose.yml', 'e2e/compose.yml']) expect([file, await compose(`${pg}\nrestart: always`, file)]).toEqual([file, []]);
+  });
+
+  it('says nothing about a file that is clearly for development', async () => {
+    const pg = 'image: postgres:16\nports:\n  - "5432:5432"';
+    const mysql = 'image: mysql:8\nports:\n  - "3306:3306"\nenvironment:\n  MYSQL_DATABASE: ';
+    expect(await compose(`${mysql}shop_development`)).toEqual([]);
+    expect(await compose(`${mysql}shop`)).toEqual(['docker-compose.yml:5 low']);
+    // Nobody runs a mail catcher or a copy of a cloud on a server.
+    for (const image of ['mailhog/mailhog', 'axllent/mailpit:v1', 'localstack/localstack', 'mcr.microsoft.com/azure-storage/azurite', 'amazon/dynamodb-local']) expect([image, await compose(`${pg}\nrestart: always`, undefined, `  tool:\n    image: ${image}\n`)]).toEqual([image, []]);
+    expect(await compose(pg, undefined, '  web:\n    build: .\n    command: npm run dev\n')).toEqual([]);
+    expect(await compose(pg, undefined, '  web:\n    build:\n      context: .\n      target: development\n')).toEqual([]);
+    expect(await compose(pg, undefined, '  web:\n    build: .\n    command: node server.js\n')).toEqual(['docker-compose.yml:5 low']);
+    expect(await at({ 'docker-compose.yml': `# Database for local development\nservices:\n  db:\n${pg.replace(/^/gm, '    ')}\n` })).toEqual([]);
+    // A mail catcher beside a web server on port 80 is a server all the same.
+    expect(await compose(pg, undefined, '  mail:\n    image: axllent/mailpit\n  proxy:\n    image: caddy:2\n    ports: ["80:80"]\n')).toEqual(['docker-compose.yml:5 high']);
+  });
+
+  it('knows which of two compose files runs on the server', async () => {
+    const pg = '    image: postgres:16\n    ports:\n      - "5432:5432"\n';
+    const base = { 'docker-compose.yml': `services:\n  db:\n${pg}` };
+    const live = (db: string) => ({ 'docker-compose.prod.yml': `services:\n  db:\n${db}` });
+    expect(await at({ ...base, ...live('    image: postgres:16\n') })).toEqual([]);
+    // It only adds to the first file, so the port of the first one is open on the server.
+    expect(await at({ ...base, ...live('    restart: always\n') })).toEqual(['docker-compose.yml:5 low']);
+    const deploy = (files: string) => ({ 'scripts/deploy.sh': `ssh app@shop.io "docker compose ${files} up -d"\n` });
+    expect(await at({ ...base, ...live('    image: postgres:16\n'), ...deploy('-f docker-compose.yml -f docker-compose.prod.yml') })).toEqual(['docker-compose.yml:5 high']);
+    expect(await at({ ...base, ...live('    image: postgres:16\n'), ...deploy('-f docker-compose.prod.yml') })).toEqual([]);
+    expect(await at({ ...base, ...deploy('') })).toEqual(['docker-compose.yml:5 high']);
   });
 
   it('accepts ports that only the server itself can reach', async () => {

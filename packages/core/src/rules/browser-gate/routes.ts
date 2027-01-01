@@ -3,10 +3,12 @@ import { insideParens, lineAt, splitArgs } from '../../code.js';
 import type { ProjectGraph } from '../../graph.js';
 import { isBundle, isTestFile } from '../../util.js';
 import { findNextMiddleware, handlerMethod, handlerName, isAdminPath, isWebhookPath, JS_AUTH_SIGNAL, middlewareCovers, PY_AUTH_SIGNAL, type RouteCheck } from '../auth.js';
-import { literals, withoutStrings } from '../expressions.js';
+import { literals, readExpr, withoutStrings } from '../expressions.js';
 import { definitions, reaches } from '../reach.js';
 import { flowOf } from '../taint.js';
 import { esc, snake } from './reading.js';
+import { cloudRoutes } from './functions.js';
+import { addedHooks, asksRole, defined, type Handler, hooksOf, signInIsEnough, typesWithChecks } from './guards.js';
 import { browserOf, MARKUP } from './browser.js';
 import { joined, mayRefuse, type Page, serverWords, SIGNED, TURNS_AWAY } from './pages.js';
 import { judgeTable, nearest, projectDir, type Request, samePath } from './behind.js';
@@ -15,6 +17,8 @@ import { judgeTable, nearest, projectDir, type Request, samePath } from './behin
 export interface Hole {
   /** `account`: it wants a signed-in person, and never asks whether they are an administrator. */
   who: 'anyone' | 'account';
+  /** The role that the page is kept for, where that is why an account is not enough. */
+  role?: string;
   does: 'changes' | 'people' | 'answers';
   /** "GET /api/orders (server.js:20)" */
   what: string;
@@ -38,7 +42,7 @@ export const VISITORS_SEND = /order|booking|appointment|reservation|lead|contact
 const PUBLIC_ENDPOINT = /(^|\/)(?:auth|login|logout|sign-?in|sign-?out|sign-?up|register|callback|oauth|health\w*|status|ping|contact|newsletter|subscribe|unsubscribe|waitlist|public|forgot-password|reset-password|verify[\w-]*|track|analytics|feedback|me|whoami|session|csrf|config|check[\w-]*|is-?admin|permissions?|cart|wishlist|favou?rites?|likes?)(?:\/|$)/i;
 const BUSINESS = /revenue|earnings|payout|profit|payroll|salar|finance|audit-?_?log/i;
 
-const WRITES = /\.\s*(?:insert|update|upsert|delete|destroy|create|createMany|updateMany|deleteMany|remove|save|insertOne|updateOne|deleteOne|findByIdAnd\w+|findOneAnd\w+)\s*\(|\b(?:INSERT\s+INTO|UPDATE\s+[\w."`]+\s+SET|DELETE\s+FROM)\b|session\.(?:add|delete|commit)|db\.(?:add|delete|commit)/i;
+const WRITES = /\.\s*(?:insert|update|upsert|delete|destroy|create|createMany|updateMany|deleteMany|remove|save|insertOne|updateOne|deleteOne|findByIdAnd\w+|findOneAnd\w+)\s*\(|\b(?:INSERT\s+INTO|UPDATE\s+[\w."`]+\s+SET|DELETE\s+FROM)\b|session\.(?:add|delete|commit)|db\.(?:add|delete|commit)|\bnew\s+(?:Put|Update|Delete|BatchWrite|TransactWrite)(?:Items?)?Command\s*\(|\.\s*(?:put|update|delete)_item\s*\(|\.\s*doc\s*\([^()]*\)\s*\.\s*set\s*\(/i;
 /** `.create(` and `.delete(` of something that is not the project's data: an AI answer, a payment page, a cookie, a cache. */
 const ELSEWHERE = /\b(?:completions?|responses|embeddings|images|speech|transcriptions|emails|messages|sessions|paymentIntents|prices|Map|Set|cookies?|cookieStore|cache|headers|searchParams|formData|seen|redis|controller)\s*(?:\(\s*\)\s*)?\)?\s*\.\s*(?:create|delete|remove|save)\s*\(|\b(?:openai|anthropic|stripe|resend|twilio|z|Object|axios|express|winston)\b(?:\s*\.\s*\w+)*\s*\.\s*create\s*\(/g;
 export const isWrite = (text: string) => WRITES.test(text) && WRITES.test(text.replace(ELSEWHERE, ' '));
@@ -103,7 +107,8 @@ export function readsPeople(text: string): boolean {
       }
       if (!aboutPeople(list, columns) || /^[^;]{0,400}?\)\s*\)\s*\.\s*length\b/.test(text.slice(m.index + m[0].length))) return false;
       const name = /(?:const|let|var)\s+(?:\{\s*(?:data\s*:\s*)?)?([\w$]+)[^=\n]*=\s*[^;\n]*$|(?:^|\n)\s*(\w+)\s*=\s*[^;\n]*$/.exec(text.slice(Math.max(0, m.index - 160), m.index));
-      const held = name?.[1] ?? name?.[2];
+      // `const load = async () => ({ people: await db.user.findMany() })` gives the list back.
+      const held = name && !/=\s*(?:async\s*)?(?:\([^()]*\)|[\w$]+)\s*=>/.test(name[0]) ? (name[1] ?? name[2]) : undefined;
       if (!held) return true;
       const later = text.slice(m.index + m[0].length);
       return new RegExp(`(?<![\\w$.])${esc(held)}(?![\\w$])(?!\\s*\\.\\s*(?:length|count)\\b)`).test(later.replace(new RegExp(`\\blen\\(\\s*${esc(held)}\\s*\\)`, 'g'), ''));
@@ -131,7 +136,10 @@ function guardTexts(graph: ProjectGraph, c: RouteCheck): string[] {
   const covers = (path: string) => `${joined(c.route.path)}/`.startsWith(`${joined(path)}/`.replace('//', '/'));
   const own = f.facts.routes.filter((r) => r.isMiddleware && r.line < c.route.line && covers(r.path)).flatMap((r) => r.guards);
   const texts = [...c.route.guards, ...c.mountGuards, ...own];
-  if (f.lang === 'py') return texts;
+  if (f.lang === 'py') return [...texts, ...typesWithChecks(graph, c.body)];
+  // fastify.post('/orders', { preHandler: [signedIn] }, …)
+  for (const m of c.body.slice(0, 3000).matchAll(/\b(?:onRequest|preParsing|preValidation|preHandler)\s*:\s*/g)) texts.push(readExpr(c.body, m.index + m[0].length, 'js'));
+  if (graph.anyDep('fastify')) texts.push(...addedHooks(graph));
   const apart = (guard: string, depth: number): string[] => {
     const g = guard.trim().replace(/^\.{3}\s*/, '');
     if (g.startsWith('[')) return splitArgs(g.replace(/^\[|\]$/g, '')).flatMap((x) => (depth < 3 ? apart(x, depth + 1) : []));
@@ -142,7 +150,9 @@ function guardTexts(graph: ProjectGraph, c: RouteCheck): string[] {
 }
 
 /** `(req, res, next) => (req.get('x-office') === OFFICE ? next() : res.end())`, written where the route is. */
-const mayStop = (guard: string) => /=>|^(?:async\s+)?function\b/.test(guard) && (/\bif\b|\?|&&|\|\|/.test(guard) || guard.length >= 120);
+const mayStop = (guard: string) => /=>|^(?:async\s+)?function\b/.test(guard) && (/\bif\b|\?|&&|\|\|/.test(guard) || guard.length === CUT);
+/** The indexer keeps this much of a guard. The end of a longer one is unknown. */
+const CUT = 120;
 /** Middleware that answers by itself lets some callers through and others not. Wrong input and too many requests are no such reason. */
 const ANSWERS = /\bres\w*\s*\.\s*(?:(?:end|send\w*|json|redirect|render)\s*\(|status\s*\(\s*(?!400|413|415|422|429))/;
 
@@ -151,8 +161,9 @@ function guardNames(graph: ProjectGraph, c: RouteCheck): string[] {
   const py = graph.files.get(c.file)!.lang === 'py';
   const texts = guardTexts(graph, c);
   const names = py
-    ? [...texts.join('\n').matchAll(/\bDepends\(\s*([\w.]+)/g), ...c.body.matchAll(/^\s*@([\w.]+)/gm)].map((m) => m[1]!).filter((n) => !/\.(?:get|post|put|patch|delete|route|api_route)$/.test(n))
-    : texts.map((t) => /^\s*(?:[\w$]+\s*\.\s*)*([\w$]+)\s*(?:\(|$)/.exec(t)?.[1] ?? '');
+    ? [...texts.join('\n').matchAll(/\b(?:Depends|Security)\(\s*([\w.]+)/g), ...c.body.matchAll(/^\s*@([\w.]+)/gm)].map((m) => m[1]!).filter((n) => !/\.(?:get|post|put|patch|delete|route|api_route)$/.test(n)).concat(hooksOf(graph, c.file))
+    : // `app.use((req, res, next) => …)` has no name to look up. Its text is here already.
+      texts.map((t) => /^\s*(?:[\w$]+\s*\.\s*)*([\w$]+)\s*(?:\(|$)/.exec(t)?.[1] ?? '').filter((n) => n !== 'use');
   return names.map((n) => n.split('.').pop()!).filter((n) => n && !NEUTRAL.test(snake(n)) && !/^(?:get_?)?(?:db|session|conn\w*|settings|pool)$/i.test(snake(n)));
 }
 
@@ -182,7 +193,9 @@ function asksNobody(graph: ProjectGraph, c: RouteCheck, text: string): boolean {
   return true;
 }
 
-const saysRole = (text: string) => ROLE.test(text) || OWN_ROWS.test(text);
+/** Text without `@admin.route("/users")`: what a blueprint is called says nothing about who may call it. */
+const withoutAddress = (text: string) => text.replace(/^[ \t]*@\w+\.(?:route|get|post|put|patch|delete|api_route|before_\w+)\b.*$/gm, '');
+const saysRole = (text: string) => ROLE.test(withoutAddress(text)) || OWN_ROWS.test(text);
 /** `if (!me?.admin) return res.status(404).end()`: some hide the route instead of saying no. */
 const LEAVES = /\bif\s*\((?:[^;{}()]|\([^;{}()]*\))*(?:admin|\brole|staff|superuser|permission)\w*(?:[^;{}()]|\([^;{}()]*\))*\)\s*\{?\s*(?:return|throw)\b|^[ \t]*if\b[^\n]*(?:admin|\brole|staff|superuser|permission)[^\n]*:\s*(?:\n\s*)?(?:return|raise|abort)\b/im;
 /** A setting of the server that something is compared with, and the address of the caller in a condition. */
@@ -196,7 +209,7 @@ function asksOnlyForAccount(graph: ProjectGraph, c: RouteCheck, text: string): b
   if (!c.isProtected || signUpClosed(graph)) return false;
   const words = (s: string) => s.replace(/(['"`])\/[^'"`]*\1/g, '').replace(/^\s*@.*$/gm, '');
   const names = guardNames(graph, c);
-  const defs = names.map((n) => definitions(graph, n));
+  const defs = names.map((n) => defined(graph, n));
   if (defs.some((d, i) => (!d.length && !/^(?:login_required|jwt_required)$/.test(names[i]!)) || d.some((x) => ROLE.test(words(x.text))))) return false;
   if (names.some((n) => ROLE.test(n)) || saysRole(words(text)) || [...c.route.guards, ...c.mountGuards].some((g) => ROLE.test(words(g)))) return false;
   if (reaches(graph, c.file, text, saysRole)) return false;
@@ -221,13 +234,14 @@ export function signUpClosed(graph: ProjectGraph): boolean {
 export const CLOSE = 'Hiding the page or its link changes nothing, because the address can be called directly.';
 
 /** What a request to this address does, as far as it matters here. */
-function doesWhat(graph: ProjectGraph, file: string, path: string, method: string, text: string): Hole['does'] | undefined {
-  const admin = isAdminPath(path);
+function doesWhat(graph: ProjectGraph, file: string, path: string, method: string, text: string, role?: string): Hole['does'] | undefined {
+  // What only a page for one role calls is no business of visitors, whatever it is called.
+  const admin = !!role || isAdminPath(path);
   if (method !== 'GET' && (method !== 'POST' || admin || !VISITORS_SEND.test(path)) && (isWrite(text) || reaches(graph, file, text, isWrite))) return 'changes';
   // One record by its id may be meant for whoever has the link.
   if (method === 'GET' && (!/[:[{<]/.test(path) || admin) && !withholds(text) && (readsPeople(text) || reaches(graph, file, text, readsPeople)) && !(graph.files.get(file)!.lang === 'py' && modelWithholds(graph, text))) return 'people';
   // /api/staff may be the list for the page about the team.
-  return method === 'GET' && ((admin && /admin|back-?office/i.test(path)) || BUSINESS.test(path)) ? 'answers' : undefined;
+  return method === 'GET' && ((isAdminPath(path) && /admin|back-?office/i.test(path)) || BUSINESS.test(path)) ? 'answers' : undefined;
 }
 
 const TABLE_CALL = /\.\s*(?:from|table)\s*\(\s*['"`](\w+)['"`]\s*\)\s*\.\s*(select|insert|update|upsert|delete)\s*\(\s*(?:['"`]([^'"`]*)['"`])?/g;
@@ -253,20 +267,31 @@ export function tablesDecide(graph: ProjectGraph, file: string, text: string): V
   return verdicts.find((v) => typeof v === 'object') ?? (verdicts.length && verdicts.every((v) => v === 'guarded') ? 'guarded' : undefined);
 }
 
-const inWords = (method: string, path: string, file: string, line: number) => ({
+const inWords = (method: string, path: string, file: string, line: number, role?: string) => ({
   what: `${method} ${path} (${file}:${line})`,
-  fix: `Protect the data, not the page: at the start of ${method} ${path}, find out who is signed in and answer 403 (not allowed) unless they are an administrator.`,
+  fix: `Protect the data, not the page: at the start of ${method} ${path}, find out who is signed in and answer 403 (not allowed) unless ${role ? `they have the role "${role}"` : 'they are an administrator'}.`,
 });
 
-export function judgeRoute(graph: ProjectGraph, c: RouteCheck, method: string): Verdict {
+/** A route as the questions about its caller see it. */
+export function handlerOfRoute(graph: ProjectGraph, c: RouteCheck): Handler {
+  const text = routeText(graph, c);
+  const guards = [...guardNames(graph, c), ...wrappersOf(graph, c, text)];
+  // A hook of Fastify is no part of the route, so isProtected does not know it. A check of a key alone is no sign-in.
+  const signedIn = c.isProtected || guards.some((n) => defined(graph, n).some((d) => TURNS_AWAY.test(d.text) && /\b(?:user|session)\b/i.test(d.text)));
+  return { file: c.file, text, guards, before: guardTexts(graph, c), signedIn };
+}
+
+/** `role`: the page is kept for this role, and nobody else calls this route. */
+export function judgeRoute(graph: ProjectGraph, c: RouteCheck, method: string, role?: string): Verdict {
   if (c.devOnly || c.maybeMounted || c.route.framework === 'django' || PUBLIC_ENDPOINT.test(c.path) || isWebhookPath(c.path)) return undefined;
   const text = routeText(graph, c);
   const byTable = c.isProtected ? 'no' : tablesDecide(graph, c.file, text);
   if (byTable !== 'no') return byTable;
-  const does = doesWhat(graph, c.file, c.path, method, text);
-  const { what, fix } = inWords(method, c.path, c.file, c.route.line);
+  const does = doesWhat(graph, c.file, c.path, method, text, role);
+  const { what, fix } = inWords(method, c.path, c.file, c.route.line, role);
   if (does && asksNobody(graph, c, text)) return { who: 'anyone', does, what, fix };
-  if (does && does !== 'answers' && asksOnlyForAccount(graph, c, text)) return { who: 'account', does, what, fix };
+  if (role && does && does !== 'answers' && signInIsEnough(graph, handlerOfRoute(graph, c), role)) return { who: 'account', role, does, what, fix };
+  if (!role && does && does !== 'answers' && asksOnlyForAccount(graph, c, text)) return { who: 'account', does, what, fix };
   return c.isProtected ? 'guarded' : undefined;
 }
 
@@ -331,6 +356,24 @@ export function judgeEndpoint(graph: ProjectGraph, page: Page, r: Request): Verd
   if (byTable !== 'no') return byTable;
   const does = doesWhat(graph, e.file, e.path, r.method, part.text);
   return does && { who: 'anyone', does, ...inWords(r.method, e.path, e.file, lineAt(text, part.at)) };
+}
+
+/** A function in the cloud. Its template says who gets through, and its own code may say more. */
+export function judgeCloud(graph: ProjectGraph, page: Page, r: Request, role?: string): Verdict {
+  const all = cloudRoutes(graph);
+  const same = nearest(graph, page.file, all, all).filter((c) => samePath(c.path, r.path) && (c.method === r.method || c.method === 'ALL'));
+  const c = same.find((x) => !x.path.includes('{')) ?? same[0];
+  // `middy(run).use(onlyTeam())`: the check is somewhere else.
+  if (!c || c.asks === 'own' || PUBLIC_ENDPOINT.test(c.path) || isWebhookPath(c.path) || /\bmiddy\b|\.\s*use\s*\(/.test(flowOf(graph).text(c.file))) return undefined;
+  const does = doesWhat(graph, c.file, c.path, r.method, c.text, role);
+  if (!does) return undefined;
+  const words = inWords(r.method, c.path, c.file, c.line, role);
+  const known = asks(c.text) || reaches(graph, c.file, c.text, asks);
+  const unread = [...c.text.matchAll(/(?<![\w$.])([A-Za-z_$][\w$]*)\s*\(/g)].some((m) => CHECK_NAME.test(m[1]!) && !defined(graph, m[1]!).length);
+  if (c.asks === 'nothing' && !known) return unread ? undefined : { who: 'anyone', does, ...words };
+  const h: Handler = { file: c.file, text: c.text, guards: [], before: [], signedIn: true };
+  if (role && !unread && does !== 'answers' && signInIsEnough(graph, h, role)) return { who: 'account', role, does, ...words };
+  return role && asksRole(graph, h, role) ? 'guarded' : undefined;
 }
 
 /** `${API}/users/${id}?x=1` and API + '/users/' + id are both `/users/` and a gap. Undefined for other sites. */

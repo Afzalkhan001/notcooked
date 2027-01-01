@@ -6,24 +6,16 @@ import { insideParens, lineAt, maskComments, splitArgs } from '../code.js';
 import type { ProjectGraph } from '../graph.js';
 import type { FileRecord, RouteFact, SymbolFact } from '../types.js';
 import { inlineScripts, isBundle, isPage, isTestFile } from '../util.js';
-import { closing, literals, readExpr, withoutStrings } from './expressions.js';
+import { paramList, parseAssigns, parseParams, type Assign, type Param } from './assigns.js';
+import { builtFrom, type Built } from './built.js';
+import { closing, readExpr, withoutStrings } from './expressions.js';
+import { limitOf, parsedLimit, typeLimit, withoutEmptyGuards, withoutParsed } from './limits.js';
+import type { Limit } from './patterns.js';
+
+export type { Assign } from './assigns.js';
 
 /** `whole`: the entire request body or query, with whatever fields the caller put in it. `part`: a value from it. */
 export type Taint = 'part' | 'whole';
-
-interface Param {
-  /** Names it binds; `key` is the property for destructured parameters. */
-  names: Array<{ name: string; key?: string }>;
-  type: string;
-}
-
-export interface Assign {
-  names: string[];
-  destructured: boolean;
-  rhs: string;
-  at: number;
-  append: boolean;
-}
 
 /** A function, method or route handler, or the code of a file outside all of them. */
 export interface Unit {
@@ -50,7 +42,7 @@ const CODE = new Set(['ts', 'tsx', 'js', 'py']);
 const esc = (s: string) => s.replace(/[$.*+?^{}()|[\]\\]/g, '\\$&');
 
 const JS_SOURCE =
-  /(?<![.\w$])(?:_?req|_?request|ctx\.req|c\.req|context\.req|ctx\.request)\s*!?\??\.\s*(?:query|body|params|headers|cookies|files?|url|originalUrl|nextUrl|json|text|formData|param|header)\b(?:\s*\??\.\s*[\w$]+|\s*\[[^\][]*\])*|(?<![\w$])(?:[\w$]+\s*\.\s*)*searchParams\s*\??\.\s*(?!set\b|append\b|delete\b|toString\b|size\b|sort\b)[\w$]+|(?<![.\w$])formData\s*\.\s*get(?:All)?\b|(?<![.\w$])event\s*\??\.\s*(?:queryStringParameters|multiValueQueryStringParameters|pathParameters|rawQueryString|body)\b(?:\s*!?\??\.\s*[\w$]+|\s*\[[^\][]*\])*/g;
+  /(?<![.\w$])(?:_?req|_?request|ctx\.req|c\.req|context\.req|ctx\.request)\s*!?\??\.\s*(?:query|body|params|headers|cookies|files?|url|originalUrl|nextUrl|json|text|formData|param|header)\b(?:\s*\??\.\s*[\w$]+|\s*\[[^\][]*\])*|(?<![\w$]|[\w$]\.)(?:[\w$]+\s*\.\s*)*searchParams\s*\??\.\s*(?!set\b|append\b|delete\b|toString\b|size\b|sort\b)[\w$]+|(?<![.\w$])formData\s*\.\s*get(?:All)?\b|(?<![.\w$])event\s*\??\.\s*(?:queryStringParameters|multiValueQueryStringParameters|pathParameters|rawQueryString|body)\b(?:\s*!?\??\.\s*[\w$]+|\s*\[[^\][]*\])*/g;
 /** Firebase callable functions. */
 const CALLABLE = /(?<![.\w$])request\s*!?\??\.\s*data\b(?:\s*\??\.\s*[\w$]+|\s*\[[^\][]*\])*/;
 const PY_SOURCE = /(?<![.\w])(?:flask\.)?request\s*\.\s*(?:args|form|values|json|get_json|files|data|get_data|GET|POST|FILES|query_params|path_params|cookies|headers|body)\b(?:\s*\.\s*\w+|\s*\[[^\][]*\])*/g;
@@ -62,103 +54,6 @@ const PASSES =
   /^(?:String|str|decodeURIComponent|decodeURI|unquote|unquote_plus|URL|Path|PurePath|JSON\.parse|json\.loads|Object\.(?:keys|values|entries|fromEntries|assign)|dict|list|tuple|set|sorted|enumerate|Array\.from|Buffer\.from|(?:path|posix|nodePath)\.(?:join|resolve|normalize)|join|resolve|normalize|os\.path\.(?:join|abspath|realpath|normpath|expanduser)|(?:[\w$]+\.)*(?:parse|safeParse|parseAsync|safeParseAsync|validateSync|model_validate|concat|fileURLToPath|getOrDefault|default|cast|b64decode))$/;
 /** Methods on a request value that answer a question about it instead of returning it. */
 const ANSWERS = /^(?:includes|startsWith|endsWith|startswith|endswith|indexOf|has|test|isdigit|isalnum|isdecimal|isidentifier|exists|is_file|is_dir|isValid|charCodeAt|localeCompare|count|size|getTime|every|some|is_relative_to|model_dump|model_dump_json)$/;
-
-// ---------------------------------------------------------------------------
-// Functions
-// ---------------------------------------------------------------------------
-
-function parseParams(list: string, lang: 'js' | 'py'): Param[] {
-  return splitArgs(list)
-    .map((p) => p.trim())
-    .filter((p) => p && p !== '*' && p !== '/')
-    .map((p) => {
-      if (/^\{/.test(p)) {
-        const end = closing(p, 0);
-        const names = splitArgs(p.slice(1, end)).flatMap((x) => {
-          const m = /^\s*(?:\.\.\.)?([\w$]+)\s*(?::\s*([\w$]+))?/.exec(x);
-          return m ? [{ name: m[2] ?? m[1]!, key: m[1]! }] : [];
-        });
-        return { names, type: /^\s*:\s*([\s\S]*)$/.exec(p.slice(end + 1))?.[1]?.trim() ?? '' };
-      }
-      const m = /^(?:(?:public|private|protected|readonly)\s+)*(?:\.\.\.|\*{1,2})?([\w$]+)\??\s*(?::\s*([\s\S]*?))?(?:\s*=(?!>)\s*([\s\S]*))?$/.exec(p);
-      return { names: m ? [{ name: m[1]! }] : [], type: `${m?.[2] ?? ''}${lang === 'py' && m?.[3] ? ` = ${m[3]}` : ''}`.trim() };
-    });
-}
-
-function paramList(text: string, lang: 'js' | 'py', method: boolean): string {
-  if (lang === 'py') {
-    const m = /\bdef\s+\w+\s*\(/.exec(text);
-    return m ? insideParens(text, m.index + m[0].length - 1) : '';
-  }
-  const head = text.slice(0, 400);
-  const fn = /^(?:[^\n(]*?)\bfunction\b\s*\*?\s*[\w$]*\s*(?:<[^()]*?>)?\s*\(/.exec(head);
-  if (fn) return insideParens(text, fn[0].length - 1);
-  if (method && !/^[^\n(]*[^=!<>\n(]=(?!=)/.test(head)) {
-    const open = text.indexOf('(');
-    return open < 0 ? '' : insideParens(text, open);
-  }
-  // The first function in the text: `(req, { params }) =>`, `async req =>`, `async function (req, res) {`.
-  const anonymous = /\bfunction\b\s*\*?\s*[\w$]*\s*\(/.exec(text);
-  const arrow = text.indexOf('=>');
-  if (anonymous && (arrow < 0 || anonymous.index < arrow)) return insideParens(text, anonymous.index + anonymous[0].length - 1);
-  if (arrow < 0) return '';
-  const before = text.slice(0, arrow);
-  const single = /([\w$]+)\s*$/.exec(before);
-  const paren = /\)\s*(?::\s*[^()]+)?\s*$/.exec(before);
-  if (!paren) return single?.[1] ?? '';
-  let depth = 0;
-  for (let i = paren.index; i >= 0; i--) {
-    if (/[)\]}]/.test(text[i]!)) depth++;
-    else if (/[([{]/.test(text[i]!) && --depth === 0) return text.slice(i + 1, paren.index);
-  }
-  return '';
-}
-
-function parseAssigns(text: string, lang: 'js' | 'py'): Assign[] {
-  const out: Assign[] = [];
-  const add = (target: string, rhs: string, at: number, append = false) => {
-    const t = target.trim();
-    const destructured = /^[{[(]|,/.test(t);
-    const all = destructured
-      ? splitArgs(t.replace(/^[{[(]|[}\])]$/g, '')).flatMap((p) => {
-          const m = /^\s*(?:\.\.\.|\*)?([\w$]+)\s*(?::\s*([\w$]+))?/.exec(p);
-          return m ? [m[2] ?? m[1]!] : [];
-        })
-      : [t.replace(/^\*+/, '')];
-    const names = all.filter((n) => n !== '_'); // unused, and also the placeholder in trace()
-    if (names.length) out.push({ names, destructured, rhs: rhs.trim(), at, append });
-  };
-  if (lang === 'py') {
-    for (const m of text.matchAll(/^[ \t]*([A-Za-z_]\w*(?:\s*,\s*\*?[A-Za-z_]\w*)*)\s*(?::\s*[^=\n]+?)?\s*(\+?=)(?!=)\s*/gm)) add(m[1]!, readExpr(text, m.index + m[0].length, lang), m.index, m[2] === '+=');
-    for (const m of text.matchAll(/\bfor\s+([\w, ()]+?)\s+in\s+/g)) add(m[1]!, readExpr(text, m.index + m[0].length, lang).replace(/\s+if\s[\s\S]*$|:\s*$/, ''), m.index);
-    for (const m of text.matchAll(/([A-Za-z_]\w*)\s*\.\s*(?:append|extend|insert|add)\s*\(/g)) add(m[1]!, insideParens(text, m.index + m[0].length - 1), m.index, true);
-    return out;
-  }
-  // Not `?token=${token}` inside a text.
-  for (const m of text.matchAll(/(?<![.\w$?&])([A-Za-z_$][\w$]*|\{[^{}()]*\}|\[[^[\]=()]*\])\s*(?::\s*[\w$<>[\]|&,. '"{}:;]{1,120}?)?\s*(\+?=)(?![=>])\s*/g)) add(m[1]!, readExpr(text, m.index + m[0].length, lang), m.index, m[2] === '+=');
-  for (const m of text.matchAll(/\bfor\s*(?:await\s*)?\(\s*(?:const|let|var)\s+([\w$]+|[{[][^\]}]*[\]}])\s+(?:of|in)\s+/g)) add(m[1]!, readExpr(text, m.index + m[0].length, lang), m.index);
-  for (const m of text.matchAll(/([A-Za-z_$][\w$]*)\s*\.\s*(?:push|unshift)\s*\(/g)) add(m[1]!, insideParens(text, m.index + m[0].length - 1), m.index, true);
-  // Object.entries(body).map(([key, value]) => …)
-  for (const m of text.matchAll(/(Object\.(?:keys|entries|values)\([^()]*\)|[\w$]+(?:\??\.[\w$]+)*)\s*\.(?:map|forEach|flatMap|filter)\(\s*(?:async\s*)?\(?\s*([\w$]+|[{[][^\]}]*[\]}])/g)) add(m[2]!, m[1]!, m.index);
-  // Lists of fixed text only: ['a', 'b'].map((x) => …), (big ? [...] : [...]).map((x) => …)
-  for (const m of text.matchAll(/([\])])\s*\.(?:map|forEach|flatMap|filter)\(\s*(?:async\s*)?\(?\s*([\w$]+)\s*(?:=>|[,)])/g)) {
-    const from = openingOf(text, m.index);
-    if (from < 0 || /[\w$)\]]\s*$/.test(text.slice(Math.max(0, from - 20), from))) continue;
-    const list = text.slice(from, m.index + 1);
-    if (/^[\s()[\],:\d.]*$/.test(list.replace(/'[^'\n]*'|"[^"\n]*"/g, '').replace(/^\(\s*!?[\w$.]+\s*\?/, ''))) add(m[2]!, list, m.index);
-  }
-  return out;
-}
-
-/** Where the bracket that closes at `end` was opened, or -1 when that is too far back to be a list written in place. */
-function openingOf(text: string, end: number): number {
-  let depth = 0;
-  for (let i = end; i >= Math.max(0, end - 4000); i--) {
-    if (/[\])}]/.test(text[i]!)) depth++;
-    else if (/[[({]/.test(text[i]!) && --depth === 0) return i;
-  }
-  return -1;
-}
 
 // ---------------------------------------------------------------------------
 // The analysis
@@ -178,7 +73,10 @@ export class Flow {
   private readonly byFile = new Map<string, Unit[]>();
   private readonly masked = new Map<string, string>();
   private readonly methods = new Map<string, Unit | null>();
-  private readonly passing = new Map<Unit, boolean>();
+  private readonly passing = new Map<Unit, Taint | undefined>();
+  private readonly giving = new Map<Unit, Taint | undefined>();
+  /** Calls of project functions that take a value out of the request: `wanted(req)`, `await bodyOf(event, schema)`. */
+  private giverCall: RegExp | undefined;
 
   constructor(private readonly graph: ProjectGraph) {
     for (const [rel, f] of graph.files) {
@@ -259,7 +157,7 @@ export class Flow {
       for (const p of u.params) {
         const name = p.names[0]?.name;
         if (!name || typed.includes(name) || /\b(?:Depends|Security|Request|Response|BackgroundTasks|Session|AsyncSession|WebSocket)\b/.test(p.type)) continue;
-        if (SAFE_TYPE.test(p.type)) continue;
+        if (SAFE_TYPE.test(p.type) || typeLimit(this, u.file, p.type)) continue;
         if (u.route.framework === 'fastapi' && /^[A-Z]\w*Dep\b/.test(p.type)) continue;
         mark(p, /^(?:dict|Dict|Any|Mapping)\b/.test(p.type) ? 'whole' : 'part');
       }
@@ -268,11 +166,9 @@ export class Flow {
   }
 
   private propagate(): void {
-    const queue: Unit[] = [];
-    for (const u of this.units) {
-      for (const [n, t] of this.entryTaints(u)) u.tainted.set(n, t);
-      if (u.tainted.size || this.reads(u)) queue.push(u);
-    }
+    this.findReaders();
+    for (const u of this.units) for (const [n, t] of this.entryTaints(u)) u.tainted.set(n, t);
+    const queue = this.units.filter((u) => u.tainted.size || this.readers.has(u));
     let steps = 0;
     while (queue.length && steps++ < 5000) {
       const u = queue.shift()!;
@@ -288,10 +184,31 @@ export class Flow {
         if (grew && !queue.includes(callee)) queue.push(callee);
       }
     }
+    for (const [u, names] of this.chosen) for (const n of names) if (!u.tainted.has(n)) u.harmless.add(n);
+  }
+
+  /** Functions that read the request, or get a value of it from a helper that does. */
+  private readers = new Set<Unit>();
+  private findReaders(): void {
+    let fresh = this.units.filter((u) => this.reads(u));
+    this.readers = new Set(fresh);
+    const names = new Set<string>();
+    for (let round = 0; round < 4; round++) {
+      // Everything in a views.py that takes a request looks like a page of Django, helpers too.
+      const givers = fresh.filter((u) => u.name && (!u.route || u.route.framework === 'django') && !u.action && !names.has(u.name) && this.handsBack(u, true));
+      if (!givers.length) break;
+      for (const u of givers) names.add(u.name!);
+      const call = (this.giverCall = new RegExp(`(?<![\\w$])(?:${[...names].map(esc).join('|')})\\s*(?:<[^<>()]*>)?\\(`));
+      // A function that returns what another one took out of the request is known only now.
+      this.giving.clear();
+      fresh = this.units.filter((u) => call.test(u.text));
+      for (const u of fresh) this.readers.add(u);
+    }
   }
 
   /** Does this function take values from the request itself? */
   reads(u: Unit): boolean {
+    if (this.readers.has(u)) return true;
     const source = u.lang === 'py' ? PY_SOURCE : JS_SOURCE;
     source.lastIndex = 0;
     const found = source.test(u.text) || (u.lang === 'py' && u.text.search(PY_EVENT) >= 0) || (u.route?.framework === 'firebase-fn' && CALLABLE.test(u.text));
@@ -324,6 +241,9 @@ export class Flow {
     }
   }
 
+  /** Parameters that got a request value which the caller had taken from a list, or checked just as well. */
+  private readonly chosen = new Map<Unit, string[]>();
+
   private *calls(u: Unit): Generator<[Unit, Map<string, Taint>]> {
     for (const m of u.text.matchAll(/(?<![\w$])((?:[A-Za-z_$][\w$]*\s*\??\.\s*)*)([A-Za-z_$][\w$]*)\s*(?:<[^<>()]*>)?\(/g)) {
       const callee = this.resolve(u.file, m[2]!, m[1]!.replace(/[\s?]/g, '').replace(/\.$/, ''));
@@ -341,13 +261,16 @@ export class Flow {
         if (/^\{/.test(arg) && param.names.some((n) => n.key)) {
           for (const part of splitArgs(arg.slice(1, closing(arg, 0)))) {
             const kv = /^\s*([\w$]+)\s*(?::\s*([\s\S]*))?$/.exec(part);
-            const t = kv && this.exposure(u, kv[2] ?? kv[1]!);
+            const t = kv && !this.settled(u, kv[2] ?? kv[1]!) && this.exposure(u, kv[2] ?? kv[1]!);
             if (t) param.names.filter((n) => n.key === kv[1]).forEach((n) => names.set(n.name, t));
           }
           continue;
         }
-        const t = this.exposure(u, keyword ? keyword[2]! : arg);
-        if (t && !SAFE_TYPE.test(param.type)) param.names.forEach((n) => names.set(n.name, n.key ? 'part' : t));
+        const value = keyword ? keyword[2]! : arg;
+        const t = this.exposure(u, value);
+        if (!t || SAFE_TYPE.test(param.type)) continue;
+        if (this.settled(u, value)) this.chosen.set(callee, [...(this.chosen.get(callee) ?? []), ...param.names.map((n) => n.name)]);
+        else param.names.forEach((n) => names.set(n.name, n.key ? 'part' : t));
       }
       if (names.size) yield [callee, names];
     }
@@ -431,20 +354,22 @@ export class Flow {
     return out;
   }
 
-  /** Does a project helper hand back what it was given, without checking it? */
-  private helperPasses(u: Unit): boolean {
-    const known = this.passing.get(u);
-    if (known !== undefined) return known;
-    this.passing.set(u, false); // recursion
-    if (/\b(?:throw|raise|abort)\b|startsWith|startswith|is_relative_to|basename|\ballow/i.test(u.text)) return false;
-    const probe: Unit = { ...u, tainted: new Map(u.params.flatMap((p) => p.names.map((n) => [n.name, 'part' as Taint]))), assigns: [] };
+  /** What a project function returns of its arguments, or (`own`) of the request it reads itself, without checking it. */
+  handsBack(u: Unit, own: boolean): Taint | undefined {
+    const memo = own ? this.giving : this.passing;
+    if (memo.has(u)) return memo.get(u);
+    memo.set(u, undefined); // recursion
+    const probe: Unit = { ...u, tainted: new Map(own ? [] : u.params.flatMap((p) => p.names.map((n) => [n.name, 'part' as Taint]))), assigns: this.assignsOf(u) };
     this.spread(probe);
+    const text = withoutEmptyGuards(u.text, u.lang, (name) => !!this.exposure(probe, name));
+    if (/\b(?:throw|raise|abort)\b|startsWith|startswith|is_relative_to|basename|\ballow/i.test(text)) return undefined;
     const returned = [...u.text.matchAll(/\breturn\b[ \t]*(?=\S)/g)].map((m) => readExpr(u.text, m.index + m[0].length, u.lang));
     const arrow = u.lang === 'js' ? /=>\s*(?!\{)(?=\S)/.exec(u.text) : null;
     if (!returned.length && arrow) returned.push(readExpr(u.text, arrow.index + arrow[0].length, 'js'));
-    const passes = returned.some((r) => !!this.exposure(probe, r));
-    this.passing.set(u, passes);
-    return passes;
+    const taints = returned.filter((r) => !/^[\w$.]+$/.test(r.trim()) || !this.checked(probe, r)).map((r) => this.exposure(probe, r));
+    const out = taints.find((t) => t === 'whole') ?? taints.find((t) => t);
+    memo.set(u, out);
+    return out;
   }
 
   /** Does this expression hold something the caller of the endpoint controls? */
@@ -455,8 +380,9 @@ export class Flow {
   }
 
   private trace(u: Unit, expr: string): Taint | undefined {
-    const raw = expr.trim().replace(/^await\s+/, '');
-    if (!raw || raw.length > 20_000) return undefined;
+    if (expr.length > 20_000) return undefined;
+    const raw = withoutParsed(this, u.file, expr.trim().replace(/^await\s+/, ''));
+    if (!raw) return undefined;
     if (/\.replace(?:All)?\(\s*\/\[\^[^\]\n]*\][+*]?\/g/.test(raw)) return undefined; // only listed characters are kept
     const bare = raw
       .replace(/^\(([\s\S]*)\)$/, '$1')
@@ -470,9 +396,15 @@ export class Flow {
     }
     const copy = /^(?:Object\.assign\(\s*\{\s*\}\s*,|dict\(|structuredClone\()\s*([\w$.]+(?:\(\))?)\s*\)$/.exec(bare);
     if (copy && (WHOLE.test(copy[1]!) || u.tainted.get(copy[1]!) === 'whole')) return 'whole';
+    const asked = this.giverCall?.test(bare) ? /^((?:[\w$]+\s*\.\s*)*)([\w$]+)\s*(?:<[^<>()]*>)?\(/.exec(bare) : null;
+    if (asked && closing(bare, asked[0].length - 1) === bare.length - 1) {
+      const giver = this.resolve(u.file, asked[2]!, asked[1]!.replace(/\s|\.\s*$/g, ''));
+      if (giver && this.handsBack(giver, true) === 'whole') return 'whole';
+    }
 
     let s = withoutStrings(u.lang === 'py' ? raw.replace(PY_EVENT, 'request.args') : raw, u.lang);
     if (u.lang === 'js') {
+      s = withoutPicks(s);
       const ternary = /^([\s\S]*?[^?\s])\s*(?<!\?)\?(?![?.])\s*([\s\S]*)$/.exec(s);
       if (ternary && /:/.test(ternary[2]!)) {
         if (/\.(?:includes|has|test)\s*\(|\bin\b/.test(ternary[1]!)) return undefined; // picked from a list
@@ -482,7 +414,8 @@ export class Flow {
       s = s.replace(/=>\s*\{[\s\S]*$/, '=> _');
     } else {
       if (/\bif\b[\s\S]*\bin\b[\s\S]*\belse\b/.test(s)) return undefined;
-      s = s.replace(/\bif\b[\s\S]*?\belse\b/g, ',').replace(/(?<=[(,]\s*)\w+\s*=(?!=)/g, '');
+      // `{k: v for k, v in request.form.items() if v != ""}`: the condition only says which are kept.
+      s = s.replace(/\bif\b[\s\S]*?\belse\b/g, ',').replace(/(\bfor\b[^)\]}]{1,300}?)\bif\b(?![^)\]}]*\bin\b)[^)\]}]*/g, '$1').replace(/(?<=[(,]\s*)\w+\s*=(?!=)/g, '');
     }
     if (/[=!]==?|\bnot\b|\bis\b|\s[<>]=?\s|^\s*!/.test(s)) return undefined; // an answer, not the value
     s = s.replace(/[\w$.\]?]+\.(?:length|size)\b/g, '_');
@@ -496,7 +429,7 @@ export class Flow {
       for (const m of x.matchAll(/(?<![.\w$])[A-Za-z_$][\w$]*/g)) if (u.tainted.has(m[0])) return true;
       return false;
     };
-    if (!holds(s)) return undefined;
+    if (!holds(s) && !this.giverCall?.test(s)) return undefined;
     // `COLUMNS[sort]` picks from a fixed list.
     s = s.replace(/(?<![.\w$])([A-Za-z_$][\w$]*(?:\.[\w$]+)*)\[([^[\]]*)\]/g, (m, base: string) => (holds(base) ? m : '_'));
     for (let round = 0; round < 40 && s.includes('('); round++) {
@@ -507,10 +440,14 @@ export class Flow {
         const segments = name.split('.');
         const method = segments[segments.length - 1]!;
         if (holds(segments[0]!) || holds(name)) return ANSWERS.test(method) && segments.length > 1 ? '_' : MARK;
-        if (!holds(args)) return '_';
-        if (PASSES.test(name)) return ` [${args}] `;
+        const given = holds(args);
+        // `daySchema.parse(req.params.day)` returns a date or nothing at all.
+        if (given && PASSES.test(name)) return parsedLimit(this, u.file, name, args) ? '_' : ` [${args}] `;
+        if (!given && !this.giverCall?.test(`${method}(`)) return '_';
         const helper = this.resolve(u.file, method, segments.slice(0, -1).join('.'));
-        return helper && this.helperPasses(helper) ? ` [${args}] ` : '_';
+        if (!helper) return '_';
+        if (given && this.handsBack(helper, false)) return ` [${args}] `;
+        return this.handsBack(helper, true) ? MARK : '_';
       });
       if (next === s) break;
       s = next;
@@ -518,123 +455,45 @@ export class Flow {
     return holds(s) ? 'part' : undefined;
   }
 
-  /** Is this name or expression checked against a fixed list or a strict pattern in the same function? */
+  private readonly constants = new Map<string, string | undefined>();
+  /** What a name was set to in this file, or in the one it is imported from. */
+  constant(file: string, name: string, hops = 2): string | undefined {
+    const key = `${file}|${name}`;
+    if (this.constants.has(key) || !/^[A-Za-z_$][\w$]*$/.test(name)) return this.constants.get(key);
+    const f = this.graph.files.get(file);
+    const lang = f?.lang === 'py' ? 'py' : 'js';
+    const text = f ? this.text(file) : '';
+    const at = text.includes(name) ? new RegExp(lang === 'py' ? `^[ \\t]*${name}\\s*(?::[^=\\n]+)?=(?!=)\\s*` : `^[ \\t]*(?:export\\s+)?(?:const\\s+|let\\s+|var\\s+|(?:module\\.)?exports\\.)${esc(name)}\\s*(?::[^=\\n]+)?=(?![=>])\\s*`, 'm').exec(text) : null;
+    const imp = at || hops < 1 ? undefined : f?.facts.imports.find((i) => i.names.includes(name));
+    const target = imp && this.graph.resolve(file, imp).target;
+    const out = at ? readExpr(text, at.index + at[0].length, lang) : target ? this.constant(target, name, hops - 1) : undefined;
+    this.constants.set(key, out);
+    return out;
+  }
+
+  private readonly limits = new WeakMap<Unit, Map<string, Limit | undefined>>();
+  /** What a check in the same function, in a helper it asks or in a schema leaves of this value. */
+  limit(u: Unit, expr: string): Limit | undefined {
+    let known = this.limits.get(u);
+    if (!known) this.limits.set(u, (known = new Map()));
+    const key = expr.trim();
+    if (!known.has(key)) known.set(key, limitOf(this.graph, this, u, key));
+    return known.get(key);
+  }
+
+  /** Is this name or expression checked against a list, a pattern or a schema in the same function? */
   checked(u: Unit, expr: string): boolean {
-    const e = esc(expr.trim());
-    if (new RegExp(`\\.(?:includes|has|hasOwn|test|exec|fullmatch|match)\\((?:[\\w$.]+\\s*,\\s*)?\\s*(?:String\\()?${e}\\b`).test(u.text)) return true;
-    if (new RegExp(`(?<![.\\w$])${e}\\s+(?:not\\s+)?in\\s+(?!${e})[\\w(\\[{]`).test(u.text) && !new RegExp(`\\bfor\\s+${e}\\s+in\\b`).test(u.text)) return true;
-    if (new RegExp(`\\b(?:fullmatch|match)\\([^)]*,\\s*${e}\\b`).test(u.text)) return true;
-    if (new RegExp(`\\bif\\s+${e}\\s+(?:not\\s+)?in\\b`).test(u.text)) return true;
-    const field = /(?:^|[.\s])([\w$]+)$/.exec(expr.trim())?.[1];
-    return !!field && this.fieldIsStrict(u, field);
+    return this.limit(u, expr) !== undefined;
   }
 
-  /** `sort: z.enum([...])`, `limit: int`: the schema lets only harmless values through. */
-  private fieldIsStrict(u: Unit, field: string): boolean {
-    const re =
-      u.lang === 'js'
-        ? new RegExp(`(?<![\\w$])${esc(field)}\\s*:\\s*z\\s*\\.\\s*(?:enum|number|boolean|nativeEnum|literal|date|coerce\\s*\\.\\s*(?:number|date|boolean)|uuid|string\\(\\)\\s*\\.\\s*(?:uuid|cuid2?|ulid|datetime))\\b`)
-        : new RegExp(`^\\s+${esc(field)}\\s*:\\s*(?:Optional\\[)?(?:int|float|bool|Literal\\[|UUID|date|datetime|Decimal|con(?:int|decimal|float)\\b)`, 'm');
-    if (re.test(this.text(u.file))) return true;
-    return (this.graph.files.get(u.file)?.facts.imports ?? []).some((i) => {
-      const t = this.graph.resolve(u.file, i).target;
-      return !!t && this.graph.files.has(t) && re.test(this.text(t));
-    });
+  /** Checked so well that a helper which gets it has nothing left to worry about. */
+  private settled(u: Unit, expr: string): boolean {
+    return /^[\w$.?!]+$/.test(expr.trim()) && !['weak', undefined].includes(this.limit(u, expr));
   }
 
-  // -------------------------------------------------------------------------
-  // Strings built from values
-  // -------------------------------------------------------------------------
-
-  /**
-   * How a string (SQL, a shell command, a template) is put together. `tainted`: a request value is joined into it.
-   * `suspect`: a value of unknown origin is. Follows the variables the text was built in.
-   */
-  built(u: Unit, expr: string, opts: { safe?: RegExp; at?: number; only?: RegExp } = {}): { status: 'fixed' | 'suspect' | 'tainted'; value?: string; before?: string } {
-    const seen = new Set<string>();
-    let worst: { status: 'fixed' | 'suspect' | 'tainted'; value?: string; before?: string } = { status: 'fixed' };
-    const note = (status: 'suspect' | 'tainted', value: string, before: string) => {
-      if (status === 'suspect' && opts.only && !opts.only.test(value.trim())) return;
-      if (worst.status === 'tainted' || (worst.status === 'suspect' && status === 'suspect')) return;
-      worst = { status, value: value.trim().replace(/\s+/g, ' ').slice(0, 60), before };
-    };
-    const visitValue = (value: string, before: string, depth: number) => {
-      const v = value.trim();
-      if (!v || /^[A-Z][A-Z0-9_]*(?:\.[A-Za-z0-9_]+)*$|^[\d.]+$/.test(v)) return;
-      if (/\$$/.test(before) && u.lang === 'js') return; // `$${i}`: a placeholder number
-      if (/:$/.test(before) && u.lang === 'py') return; // `:{name}`: a bound parameter
-      if (opts.safe?.test(v) || u.harmless.has(v)) return;
-      if (/^(?:Number|parseInt|parseFloat|int|float|len)\s*\(|\.length\b|\.toFixed\(/.test(v)) return;
-      if (u.lang === 'js' && /[*%]/.test(v) && /^[\s\w$.()*%/-]+$/.test(v)) return; // arithmetic gives a number
-      const inner = literals(v, u.lang);
-      const name = /^[A-Za-z_$][\w$]*$/.exec(v)?.[0] ?? /^([A-Za-z_$][\w$]*)\s*\.\s*(?:join|trim|strip)\s*\(/.exec(v)?.[1] ?? /\.\s*join\s*\(\s*([A-Za-z_]\w*)\s*\)$/.exec(v)?.[1];
-      if (this.checked(u, v) || (name && this.checked(u, name))) return;
-      if (name && depth < 6) {
-        const from = this.assignsOf(u).filter((a) => a.names.includes(name) && (opts.at === undefined || a.at < opts.at));
-        if (from.length && !from.some((a) => a.destructured)) {
-          if (seen.has(name)) return;
-          seen.add(name);
-          for (const a of from) if (!(opts.safe && /^[\w$.]+\s*\(/.test(a.rhs) && opts.safe.test(a.rhs.slice(0, a.rhs.indexOf('(') + 1)))) visit(a.rhs, depth + 1, true, before);
-          return;
-        }
-      }
-      if (inner.length && depth < 6) {
-        // `x ? `AND a = ${b}` : ''`, or items.map((k) => `${k} = ?`).join(', ')
-        for (const l of inner) l.values.forEach((x, i) => visitValue(x, l.parts[i]!, depth + 1));
-        if (/\.(?:map|join|replace)\s*\(|\bfor\b/.test(v)) return;
-        // `q ? `and a = ${q}` : ''` was looked at above; `req.query.from ?? '2024'` still is the request's value.
-        if (/\?|\bif\b/.test(v) && (inner.some((l) => l.values.length) || !this.exposure(u, v))) return;
-      }
-      if (this.exposure(u, v)) note('tainted', v, before);
-      else if (/^[\w$.]+\[[^\]]*\]/.test(v)) return; // `COLUMNS[sort]`
-      else if (!/^\w+(?:\.\w+)*\((?:[^()]|\([^()]*\))*\)$/.test(v) || /^(?:str|String)\(/.test(v)) note('suspect', v, before);
-    };
-    /** `source`: this is what a variable was set to, so a plain value in it counts too. */
-    const visit = (e: string, depth: number, source = false, before = '') => {
-      const lits = literals(e, u.lang);
-      if (lits.some((l) => l.tag && !/^String\.raw$/.test(l.tag))) return;
-      const trimmed = e.trim();
-      // request.form["host"], request.args.get("q"): the only strings are keys.
-      const outer = withoutStrings(e, u.lang).replace(/\([^()]*\)|\[[^[\]]*\]/g, '').replace(/\([^()]*\)|\[[^[\]]*\]/g, '').replace(/(?:\?\?|\|\||\bor\b|:)\s*_S_/g, '');
-      if (source && lits.length && !outer.includes('_S_') && !lits.some((l) => l.values.length) && this.exposure(u, trimmed)) {
-        visitValue(trimmed, before, depth);
-        return;
-      }
-      if (!lits.length) {
-        if (/^[A-Za-z_$][\w$]*$/.test(trimmed) || source) {
-          const known = this.assignsOf(u).some((a) => a.names.includes(trimmed));
-          if (known || (source && this.exposure(u, trimmed))) visitValue(trimmed, before, depth);
-        }
-        return;
-      }
-      for (const l of lits) l.values.forEach((v, i) => visitValue(v, l.parts[i]!, depth));
-      // "…" % (a, b) and "…".format(a, b)
-      if (u.lang === 'py') {
-        for (const l of lits) {
-          const rest = e.slice(l.end);
-          const text = l.parts.join('');
-          const percent = /^\s*\)?\s*%\s*/.exec(rest);
-          const format = /^\s*\)?\s*\.\s*format\s*\(/.exec(rest);
-          if (percent) {
-            const operand = readExpr(rest, percent[0].length, 'py').trim();
-            const values = operand.startsWith('(') ? splitArgs(insideParens(operand, 0)) : [operand];
-            values.forEach((v) => visitValue(v, text.split(/%[sdr]/)[0] ?? '', depth));
-          } else if (format) splitArgs(insideParens(rest, format[0].length - 1)).forEach((v) => visitValue(v.replace(/^\s*\w+\s*=(?!=)/, ''), text.split('{')[0] ?? '', depth));
-        }
-      }
-      // Pieces joined with +.
-      for (const l of lits) {
-        const after = /^\s*\+\s*/.exec(e.slice(l.end));
-        if (after) {
-          const piece = operandAt(e, l.end + after[0].length);
-          if (piece && !/^[`"']/.test(piece)) visitValue(piece, l.parts.at(-1)!, depth);
-        }
-        const lead = /([A-Za-z_$][\w$.]*(?:\([^()]*\))?)\s*\+\s*$/.exec(e.slice(0, l.start));
-        if (lead) visitValue(lead[1]!, '', depth);
-      }
-    };
-    visit(expr, 0);
-    return worst;
+  /** How a text was put together, and whether a visitor's value is in it. See built.ts. */
+  built(u: Unit, expr: string, opts: { safe?: RegExp; at?: number; only?: RegExp } = {}): Built {
+    return builtFrom(this, u, expr, opts);
   }
 }
 
@@ -643,21 +502,25 @@ function typedPath(route: RouteFact | undefined): string[] {
   return [...(route?.path ?? '').matchAll(/<(?:int|float|uuid|any\([^)]*\)):(\w+)>/g)].map((m) => m[1]!);
 }
 
+/** `.filter(([, value]) => value !== '')` decides which are kept, not what is in them; and `...form` is the form. */
+function withoutPicks(s: string): string {
+  let out = '';
+  let from = 0;
+  if (s.includes('=>'))
+    for (const m of s.matchAll(/\.\s*(?:filter|sort|toSorted|find|findLast)\s*\(/g)) {
+      if (m.index < from) continue;
+      const open = m.index + m[0].length - 1;
+      const end = closing(s, open);
+      if (!s.slice(open, end).includes('=>')) continue;
+      out += s.slice(from, open + 1);
+      from = end;
+    }
+  return (out + s.slice(from)).replace(/\.\.\./g, ' ');
+}
+
 /** A middleware on the route checks the body against a schema first. */
 export function validatedRoute(u: Unit): boolean {
   return !!u.route && u.route.framework === 'express' && /valid|schema|celebrate|\bjoi\b|zod/i.test(u.route.guards.join(' '));
-}
-
-/** One operand of a `+` expression. */
-function operandAt(e: string, from: number): string {
-  let i = from;
-  while (i < e.length) {
-    const c = e[i]!;
-    if (c === '(' || c === '[') i = closing(e, i) + 1;
-    else if (/[\w$.?!]/.test(c)) i++;
-    else break;
-  }
-  return e.slice(from, i);
 }
 
 const SAFE_TYPE = /^(?:number|boolean|bigint|int|float|bool|UUID|uuid\.UUID|date|datetime|Decimal|Literal\[|Optional\[(?:int|float|bool|UUID|date|datetime)\]|(?:int|float|bool|UUID|date|datetime)\s*\||Annotated\[\s*(?:int|float|bool|UUID|date|datetime)\b)/;

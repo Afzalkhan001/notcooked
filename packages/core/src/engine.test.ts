@@ -93,6 +93,14 @@ describe('parsers', () => {
     expect(f.symbols.map((s) => s.name)).toContain('create');
   });
 
+  it('knows a router by how it was made, whatever it is called', async () => {
+    const routes = async (code: string) => (await extractFacts('src/a.ts', 'ts', code)).routes.map((r) => `${r.method} ${r.path}`);
+    expect(await routes("const authRoutes = Router();\nauthRoutes.post('/forgot', limit, send);\nauthRoutes.route('/me').get(me);\n")).toEqual(['POST /forgot', 'GET /me']);
+    expect(await routes("export const orders: Router = express.Router({ mergeParams: true });\norders.get('/all', list);\n")).toEqual(['GET /all']);
+    expect(await routes("const shop = new Hono<{ Bindings: Env }>();\nshop.delete('/x', drop);\n")).toEqual(['DELETE /x']);
+    expect(await routes("const cache = new Map();\ncache.get('/x', 1);\nconst nav = useRouter();\nnav.get('/x', go);\n")).toEqual([]);
+  });
+
   it('splits SQL safely around dollar-quoted bodies and comments', () => {
     const sql = `-- header; not a statement\ncreate function f() returns void as $body$ begin; select 1; end $body$ language plpgsql;\n/* ; */ select 'a;b';\n`;
     const parts = splitSql(sql);

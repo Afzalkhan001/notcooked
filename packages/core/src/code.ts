@@ -81,11 +81,19 @@ export function maskComments(text: string, lang: string): string {
   return out;
 }
 
+/** Whether the expression before `at` is still open: its last character is a bracket, a comma or an operator. */
+function goesOn(text: string, at: number): boolean {
+  let i = at - 1;
+  while (i >= 0 && /\s/.test(text[i]!)) i--;
+  return i >= 0 && /[(,=[{+%\\]/.test(text[i]!);
+}
+
 function maskPython(text: string): string {
   // Docstrings and block strings that start a line, then `#` comments; ordinary strings are kept.
+  // A block string on its own line inside a call, as in execute(\n"""SELECT …"""), is an ordinary string.
   return text.replace(
     /(^[ \t]*)[rRbBuU]?("""[\s\S]*?"""|'''[\s\S]*?''')|("""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')|#[^\n]*/gm,
-    (m, _indent: string | undefined, doc: string | undefined, str: string | undefined) => (doc || !str ? blank(m) : m),
+    (m, _indent: string | undefined, doc: string | undefined, str: string | undefined, at: number) => (str || (doc && goesOn(text, at)) ? m : blank(m)),
   );
 }
 

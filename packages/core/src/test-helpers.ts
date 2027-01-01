@@ -52,3 +52,9 @@ export async function checkMarked(rule: string, files: Record<string, string>): 
   const base: Record<string, string> = { 'package.json': EXPRESS_PKG, 'requirements.txt': 'flask\nfastapi\nsqlalchemy\nrequests\n' };
   expect(placesOf(await findings({ ...base, ...files }, [rule]))).toEqual(expected.sort());
 }
+
+/** Milliseconds of work this process has done. Unlike the clock, it does not run on while a busy computer does something else. */
+export const workDone = (): number => {
+  const { user, system } = process.cpuUsage();
+  return (user + system) / 1000;
+};

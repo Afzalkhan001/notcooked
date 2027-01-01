@@ -3,14 +3,14 @@ import { firstArg, insideParens, lineAt, maskComments, splitArgs } from '../../c
 import type { ProjectGraph } from '../../graph.js';
 import type { SqlEvent } from '../../types.js';
 import { isTestFile, parseJsonc } from '../../util.js';
-import { allRoutes, helperMatches, JS_AUTH_SIGNAL } from '../auth.js';
+import { allRoutes, helperMatches, isAdminPath, JS_AUTH_SIGNAL } from '../auth.js';
 import { closing, readExpr } from '../expressions.js';
 import { reaches } from '../reach.js';
 import { flowOf } from '../taint.js';
 import { blank, esc, snake } from './reading.js';
-import { Browser, type From, type Piece } from './browser.js';
-import { joined, mayRefuse, type Page, parents, serverWords, SIGNED, TURNS_AWAY } from './pages.js';
-import { type Hole, isWrite, judgeEndpoint, judgeRoute, NAMES, pathOf, PEOPLE_LIST, PERSONAL, PLACES, PRIVATE_LIST, readsPeople, signUpClosed, tablesDecide, type Verdict, VISITORS_SEND } from './routes.js';
+import { Browser, type From, MARKUP, type Piece } from './browser.js';
+import { type Gate, handedBy, joined, mayRefuse, type Page, parents, serverWords, SIGNED, TEMPLATE, TURNS_AWAY } from './pages.js';
+import { type Hole, isWrite, judgeCloud, judgeEndpoint, judgeRoute, NAMES, pathOf, PEOPLE_LIST, PERSONAL, PLACES, PRIVATE_LIST, readsPeople, signUpClosed, tablesDecide, type Verdict, VISITORS_SEND } from './routes.js';
 
 const NOT_A_REQUEST = /^(?:navigate|push|replace|redirect|goto|navigateTo|open|startsWith|endsWith|includes|split|join|log|error|warn|setItem|getItem|import|require|t|assign|resolve|test|match|from|eq|useNavigate|createFileRoute|set\w*|revalidatePath|prefetch)$/;
 const METHOD = /^['"`](GET|POST|PUT|PATCH|DELETE)['"`]$/i;
@@ -44,6 +44,28 @@ function* requests(text: string): Generator<Request> {
   for (const m of text.matchAll(/\bqueryKey\s*:\s*\[\s*(['"`])(\/api\/[^'"`]+)\1\s*[,\]]/g)) yield { method: 'GET', path: m[2]!.replace(/\/$/, '') };
 }
 
+/** `<form method="post" action="/rates/{{ id }}">`, `<button hx-delete="/rates/<%= id %>">` */
+function* formRequests(html: string): Generator<Request> {
+  const gaps = (s: string) => s.replace(/\{\{[\s\S]*?\}\}|\{%[\s\S]*?%\}|<%[\s\S]*?%>|<\?[\s\S]*?\?>/g, '\0');
+  const page = gaps(html.replace(/<!--[\s\S]*?-->/g, blank));
+  for (const m of page.matchAll(/<form\b([^>]{1,600})>/gi)) {
+    const action = /\b(?:form)?action\s*=\s*["'](\/[^"'?#]*)/i.exec(m[1]!)?.[1];
+    if (action) yield { method: (/\bmethod\s*=\s*["']?(\w+)/i.exec(m[1]!)?.[1] ?? 'GET').toUpperCase(), path: joined(action) };
+  }
+  for (const m of page.matchAll(/\bhx-(get|post|put|patch|delete)\s*=\s*["'](\/[^"'?#]*)/gi)) yield { method: m[1]!.toUpperCase(), path: joined(m[2]) };
+}
+
+const calls = new WeakMap<Browser, Map<string, Request[]>>();
+/** Everything that a piece of a page asks a server for. */
+export function callsOf(b: Browser, p: Piece): Request[] {
+  const known = calls.get(b) ?? new Map<string, Request[]>();
+  calls.set(b, known);
+  const key = `${p.file}|${p.at}|${p.text.length}`;
+  let out = known.get(key);
+  if (!out) known.set(key, (out = [...requests(p.text), ...(MARKUP.test(p.file) && !/\.(?:vue|svelte|astro)$/i.test(p.file) ? formRequests(b.graph.read(p.file)) : [])]));
+  return out;
+}
+
 const PARAM = /^:|^\[|^\{|^</;
 
 export function samePath(route: string, called: string): boolean {
@@ -64,7 +86,7 @@ export function nearest<T extends { file: string }>(graph: ProjectGraph, file: s
   return items.filter((i) => inside(dir.split('/').slice(0, -1).join('/'), i));
 }
 
-function judgeRequest(b: Browser, page: Page, r: Request, bases: string[]): Verdict {
+function judgeRequest(b: Browser, page: Page, r: Request, bases: string[], role?: string): Verdict {
   const { graph } = b;
   const edge = /\/functions\/v1\/([\w-]+)$/.exec(r.path)?.[1];
   if (edge) return judgeEdgeFunction(graph, edge);
@@ -77,10 +99,10 @@ function judgeRequest(b: Browser, page: Page, r: Request, bases: string[]): Verd
     const exact = hits.filter((c) => !PARAM.test(joined(c.path).split('/').at(-1)!));
     const same = (exact.length ? exact : hits).filter((c) => c.route.method === r.method || c.route.method === 'ALL');
     if (!same.length) continue;
-    const verdicts = same.map((c) => judgeRoute(graph, c, r.method));
+    const verdicts = same.map((c) => judgeRoute(graph, c, r.method, role));
     return verdicts.find((v) => typeof v !== 'object') ?? (verdicts.length === 1 || new Set(same.map((c) => c.file)).size === 1 ? verdicts[0] : undefined);
   }
-  return judgeEndpoint(graph, page, r);
+  return judgeEndpoint(graph, page, r) ?? judgeCloud(graph, page, r, role);
 }
 
 // ---------- Supabase ----------
@@ -278,22 +300,33 @@ function judgeAction(graph: ProjectGraph, a: From): Verdict {
   return { who: 'anyone', does: changes ? 'changes' : 'people', what: `the server action ${a.name}() (${a.file}:${u.line})`, fix: `Protect the data, not the page: start ${a.name}() by finding out who is signed in, and stop unless they are an administrator. A server action is a public address like any other.` };
 }
 
-/** A page that the server fills with people's data, under a layout that checks only once it is in the browser. */
-function judgeOwnData(graph: ProjectGraph, page: Page): Verdict {
+/** A page that the server fills with people's data, while only the browser asks who is looking at it. */
+function judgeOwnData(b: Browser, page: Page, gate: Gate): Verdict[] {
+  const { graph } = b;
+  const role = page.role?.role;
+  const text = (rel: string) => flowOf(graph).text(rel);
+  const fix = 'Check the signed-in person and their role on the server, before it reads any data for this page.';
+  const people = (rel: string, code: string) => readsPeople(code) || reaches(graph, rel, code, readsPeople);
+  // Somebody who is signed in may still need another role.
+  const who = (rel: string, code: string): Pick<Hole, 'who' | 'role'> => (role && (JS_AUTH_SIGNAL.test(serverWords(code)) || reaches(graph, rel, code, mayRefuse)) ? { who: 'account', role } : { who: 'anyone' });
+  if (TEMPLATE.test(page.file)) return role ? handedBy(b, page).map((c) => judgeRoute(graph, c, c.route.method, role)) : [];
+  const svelte = page.file.endsWith('/+page.svelte') ? ['js', 'ts'].map((e) => page.file.replace(/\.svelte$/, `.server.${e}`)).find((f) => graph.files.has(f)) : undefined;
+  if (svelte) return people(svelte, text(svelte)) ? [{ ...who(svelte, text(svelte)), does: 'people', what: `the data of the page (${svelte}:1)`, fix }] : [];
   const f = graph.files.get(page.file)!;
   const route = f.facts.routes.find((r) => r.framework === 'next-page');
-  if (!route || f.facts.directives.includes('use client') || !/(^|\/)app\//.test(page.file)) return undefined;
-  const text = flowOf(graph).text(page.file);
-  // Without that layout, auth-missing already says that the page has no check.
-  if (!allRoutes(graph).some((c) => c.file === page.file && c.isProtected) || !(readsPeople(text) || reaches(graph, page.file, text, readsPeople))) return undefined;
-  return { who: 'anyone', does: 'people', what: `the page itself (${page.file}:${route.line})`, fix: 'Check the signed-in person and their role at the top of the page, on the server, before it reads any data.' };
+  const own = text(page.file);
+  const code = /(^|\/)app\//.test(page.file) ? (f.facts.directives.includes('use client') ? '' : own) : (/\bgetServerSideProps\b[\s\S]*/.exec(own)?.[0] ?? '');
+  // An admin page without any check on the server is reported by auth-missing already. Once is enough.
+  const said = isAdminPath(page.path) && !allRoutes(graph).some((c) => c.file === page.file && c.isProtected);
+  if (!route || !code || said || !/^(?:password|flag|check)$/.test(gate.kind) || !people(page.file, code)) return [];
+  return [{ ...who(page.file, code), does: 'people', what: `the page itself (${page.file}:${route.line})`, fix }];
 }
 
 const COLLECTION = /^(?:query\s*\(\s*)?(?:collection|doc)\s*\(\s*(?:[\w$.]+|getFirestore\s*\([^()]*\))\s*,\s*['"`]([\w-]+)/;
 
-export function behind(b: Browser, page: Page, pieces: Piece[], actions: From[]): Verdict[] {
+export function behind(b: Browser, page: Page, pieces: Piece[], actions: From[], gate: Gate): Verdict[] {
   const { graph } = b;
-  const out: Verdict[] = [judgeOwnData(graph, page), ...actions.map((a) => judgeAction(graph, a))];
+  const out: Verdict[] = [...judgeOwnData(b, page, gate), ...actions.map((a) => judgeAction(graph, a))];
   const done = new Set<string>();
   const once = (key: string, judge: () => Verdict) => {
     if (done.has(key) || done.size > 200) return;
@@ -301,8 +334,15 @@ export function behind(b: Browser, page: Page, pieces: Piece[], actions: From[])
     out.push(judge());
   };
   const bases = pieces.flatMap((p) => [...p.text.matchAll(/\bbaseURL\s*:\s*/g)].map((m) => pathOf(readExpr(p.text, m.index + m[0].length, 'js')) ?? '')).filter((x) => x.length > 1);
-  for (const { file, text } of pieces) {
-    for (const r of requests(text)) once(`${r.method} ${r.path}`, () => judgeRequest(b, page, r, bases));
+  for (const piece of pieces) {
+    const { file, text } = piece;
+    for (const r of callsOf(b, piece)) {
+      const key = `${r.method} ${r.path}`;
+      // What pages for everybody call as well was never meant for one role.
+      const shared = !!page.others?.has(key);
+      if (shared && !page.admin) continue;
+      once(key, () => judgeRequest(b, page, r, bases, shared ? undefined : page.role?.role));
+    }
     for (const m of text.matchAll(/(?<!\bstorage\s*)\.\s*from\s*\(\s*['"`](\w+)['"`]\s*\)\s*\.\s*(select|insert|update|upsert|delete)\s*\(\s*(?:['"`]([^'"`]*)['"`])?/g)) once(`${m[2]} ${m[1]} ${m[3] ?? ''}`, () => judgeTable(graph, page.file, m[1]!, m[2]!, m[3] ?? ''));
     for (const m of text.matchAll(/\.\s*rpc\s*\(\s*['"`](\w+)/g)) once(`rpc ${m[1]}`, () => judgeRpc(graph, page, m[1]!));
     for (const m of text.matchAll(/\bfunctions\s*\.\s*invoke\s*(?:<[^<>()]*>)?\(\s*['"`]([\w-]+)/g)) once(`edge ${m[1]}`, () => judgeEdgeFunction(graph, m[1]!));

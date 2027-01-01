@@ -15,7 +15,7 @@ export { browserLogin } from './browser-gate/login.js';
 // ---------------------------------------------------------------------------
 
 function gateSentence(page: Page, g: Gate): string {
-  const name = page.inside ? `The admin area (${page.inside})` : `The admin page ${page.path}`;
+  const name = page.inside ? `The admin area (${page.inside})` : `The ${page.admin ? 'admin ' : ''}page ${page.path}`;
   const at = `${g.file}:${g.line}`;
   if (g.kind === 'password') return `${name} is guarded only in the visitor’s browser, by a password that is compared there (${at}).`;
   if (g.kind === 'flag') return `${name} is guarded only in the visitor’s browser: ${at} looks at "${g.key}" in ${g.store}, and visitors can change that themselves.`;
@@ -28,6 +28,7 @@ function holeSentence(h: Hole, more: number): string {
   const others = more ? ` (and ${more} more like it)` : '';
   // A route changes data. A table is changed.
   const stored = /^the (?:table|collection|list) /.test(h.what);
+  if (h.role) return `Behind it, ${h.what} ${h.does === 'changes' ? 'changes data' : 'gives out people’s data'} for everyone who is signed in, not only for the role "${h.role}"${others}.`;
   if (h.who === 'account') return `Behind it, ${h.what} ${h.does === 'changes' ? (stored ? 'can be changed' : 'changes data') : 'gives out people’s data'} ${stored && h.does === 'changes' ? 'by' : 'for'} everyone who signs up, not only ${stored && h.does === 'changes' ? 'by' : 'for'} administrators${others}.`;
   const changes = stored ? 'can be changed by anyone, so a stranger can do it without the page' : 'changes data for whoever calls it, so a stranger can do the same without the page';
   const then = h.does === 'changes' ? changes : h.does === 'people' ? 'gives people’s data to whoever asks, so a stranger can read it without the page' : 'answers whoever asks, so a stranger can read it without the page';
@@ -44,22 +45,26 @@ export const browserOnlyAdmin: Rule = {
     const out: Finding[] = [];
     const b = browserOf(graph);
     const told = new Set<string>();
+    // One guard in front of many pages is one thing to repair.
+    const guards = new Map<string, { page: Page; gate: Gate; holes: Hole[] }>();
+    const rank = (h: Hole) => (h.who === 'anyone' ? 0 : 3) + (h.does === 'changes' ? 0 : h.does === 'people' ? 1 : 2);
     for (const page of adminPages(b)) {
       if (servedBehindCheck(b, page)) continue;
       const { pieces, actions } = b.follow(page.entry);
       const gate = gateOf(b, page, pieces);
       // `/staff` and `/internal` are also names of pages that everybody may see.
-      if (/^(?:link|none)$/.test(gate.kind) && !page.inside && !/admin|back-?office/i.test(page.path)) continue;
+      if (/^(?:link|none)$/.test(gate.kind) && !page.inside && !page.role && !/admin|back-?office/i.test(page.path)) continue;
       // Nothing in the browser guards a page that the server renders. auth-missing says that the server should.
       if (gate.kind === 'none' && isServerPage(graph, page)) continue;
-      const verdicts = behind(b, page, pieces, actions);
-      const rank = (h: Hole) => (h.who === 'anyone' ? 0 : 3) + (h.does === 'changes' ? 0 : h.does === 'people' ? 1 : 2);
+      const verdicts = behind(b, page, pieces, actions, gate);
       const all = verdicts.filter((v): v is Hole => typeof v === 'object').sort((x, y) => rank(x) - rank(y));
       const holes = all.filter((h) => !told.has(h.what));
       if (holes.length) {
         for (const h of holes) told.add(h.what);
-        const worst = holes[0]!;
-        out.push(finding(this, gate.file, gate.line, `${gateSentence(page, gate)} ${holeSentence(worst, holes.length - 1)}`, `${worst.fix} ${CLOSE}`, worst.who === 'anyone' && worst.does !== 'answers' ? 'critical' : 'high'));
+        const place = `${gate.file}:${gate.line}`;
+        const same = guards.get(place);
+        if (!same) guards.set(place, { page, gate, holes });
+        else guards.set(place, { ...(rank(holes[0]!) < rank(same.holes[0]!) ? { page, gate } : same), holes: [...same.holes, ...holes].sort((x, y) => rank(x) - rank(y)) });
         continue;
       }
       // Nothing behind it can be seen. Then only a lock that is plainly a fake is worth a word.
@@ -73,11 +78,15 @@ export const browserOnlyAdmin: Rule = {
           this,
           gate.file,
           gate.line,
-          `Anyone can open the admin ${page.inside ? `area (${page.inside})` : `page ${page.path}`}: all that is checked is "${gate.key}" in ${gate.store}, which the page itself sets to a fixed value, so visitors can set it too. This hides the page, and only a server can protect the data on it.`,
+          `Anyone can open the ${page.inside ? `admin area (${page.inside})` : `${page.admin ? 'admin ' : ''}page ${page.path}`}: all that is checked is "${gate.key}" in ${gate.store}, which the page itself sets to a fixed value, so visitors can set it too. This hides the page, and only a server can protect the data on it.`,
           'Ask your server who is signed in and whether they are an administrator, and make it check that again for everything this page loads or changes. Until then, treat the page as public.',
           'medium',
         ),
       );
+    }
+    for (const { page, gate, holes } of guards.values()) {
+      const worst = holes[0]!;
+      out.push(finding(this, gate.file, gate.line, `${gateSentence(page, gate)} ${holeSentence(worst, holes.length - 1)}`, `${worst.fix} ${CLOSE}`, worst.who === 'anyone' && worst.does !== 'answers' ? 'critical' : 'high'));
     }
     return out;
   },

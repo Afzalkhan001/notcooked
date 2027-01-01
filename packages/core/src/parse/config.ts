@@ -16,6 +16,8 @@ export interface Node {
   repeated?: Array<{ key: string; line: number }>;
   /** Set when the value was found in another file, e.g. the default of a variable. */
   file?: string;
+  /** Where the value itself stands, when a loop filled it in from an entry of a list. */
+  place?: { file: string; line: number };
 }
 
 const EMPTY: Node = { line: 0 };
@@ -150,6 +152,8 @@ class Braces {
     this.skip();
     const line = this.line;
     const c = this.s[this.at];
+    // `{ for r in var.rules : r.name => r }` in Terraform says how a list is made, and holds no entries itself.
+    if (this.style === 'hcl' && (c === '{' || c === '[') && /^.\s*for\s/.test(this.s.slice(this.at, this.at + 80))) return { line, text: this.expression() };
     if (c === '{') return this.object();
     if (c === '[') return this.array();
     if (c === '"' || c === "'" || (c === '`' && this.style === 'bicep')) {
@@ -314,22 +318,42 @@ export const readObject = (text: string, from: number, line: number): Node => ne
 export const readArguments = (text: string, line: number): Node => new Braces(text, 'hcl', 0, line).object(true);
 export const readJson = (text: string, line = 1): Node => new Braces(text, 'json', 0, line).value();
 
-export interface BicepResource {
+/** `for item in list: { … }` in Bicep. */
+export interface Loop {
+  item: string;
+  list: Node;
+}
+
+export interface BicepBlock {
+  /** A module has the path of its file as its type. */
+  word: 'resource' | 'module';
   name: string;
   type: string;
   line: number;
   body: Node;
+  loop?: Loop;
 }
 
-/** `resource store 'Microsoft.Storage/storageAccounts@2023-01-01' = { … }` */
-export function readBicep(text: string): BicepResource[] {
-  const out: BicepResource[] = [];
-  for (const m of text.matchAll(/^[ \t]*resource\s+(\w+)\s+'([^'@]+)(?:@[^']*)?'\s*(?:existing\s*)?=\s*(?:if\s*\([^\n]*\)\s*)?(?:\[\s*for[^\n]*?:\s*)?(?=\{)/gm)) {
+const FOR = /for\s+(?:\(\s*)?(\w+)(?:\s*,\s*\w+\s*\))?\s+in\s+([^\n]*?)\s*:\s*(if\s*\([^\n]*\)\s*)?(?=\{)/;
+/** With a condition nobody can know which entries are left. */
+const loopOf = (item: string, list: string, condition: string | undefined, line: number): Loop => ({ item, list: condition ? { line, text: '?' } : new Braces(list, 'bicep', 0, line).value() });
+const BLOCK = new RegExp(`^[ \\t]*(resource|module)\\s+(\\w+)\\s+'([^'@]+)(?:@[^']*)?'\\s*(existing\\s*)?=\\s*(?:if\\s*\\([^\\n]*\\)\\s*)?(?:\\[\\s*${FOR.source}|(?=\\{))`, 'gm');
+
+/** `resource store 'Microsoft.Storage/storageAccounts@2023-01-01' = { … }` and `module db 'modules/db.bicep' = { … }` */
+export function readBicep(text: string): BicepBlock[] {
+  const out: BicepBlock[] = [];
+  for (const m of text.matchAll(BLOCK)) {
+    if (m[4]) continue;
     const line = text.slice(0, m.index + m[0].length).split('\n').length;
-    if (/\bexisting\s*=/.test(m[0])) continue;
-    out.push({ name: m[1]!, type: m[2]!, line, body: new Braces(text, 'bicep', m.index + m[0].length, line).value() });
+    out.push({ word: m[1] as BicepBlock['word'], name: m[2]!, type: m[3]!, line, body: new Braces(text, 'bicep', m.index + m[0].length, line).value(), loop: m[5] ? loopOf(m[5], m[6]!, m[7], line) : undefined });
   }
   return out;
+}
+
+/** `[for item in list: { … }]` as a value: the reader gives it as one text. */
+export function readLoop(n: Node): { loop: Loop; body: Node } | undefined {
+  const m = n.text?.startsWith('for') ? new RegExp(`^${FOR.source}`).exec(n.text) : null;
+  return m ? { loop: loopOf(m[1]!, m[2]!, m[3], n.line), body: readObject(n.text!, m[0].length, n.line + m[0].split('\n').length - 1) } : undefined;
 }
 
 // ---------------------------------------------------------------------------

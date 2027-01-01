@@ -11,13 +11,16 @@ import { CHECKS_LOGIN, type Claim, NOT_A_LOGIN, type Said, SETS_SLOT } from './c
 import type { Fresh } from './codes.js';
 
 export const esc = (s: string) => s.replace(/[$.*+?^{}()|[\]\\]/g, '\\$&');
+/** A name that stands for itself, and is not the property of something else. In `{ ...name }` it does. */
+export const alone = (name: string) => `(?<![\\w$])(?<!(?<!\\.\\.)\\.)${esc(name)}(?![\\w$])`;
 export const unique = <T>(list: T[]): T[] => [...new Set(list)];
 
 // ---------------------------------------------------------------------------
 // The functions a request passes through
 // ---------------------------------------------------------------------------
 
-const CALL = /(?<![\w$])((?:[A-Za-z_$][\w$]*\s*[!?]*\.\s*)*)([A-Za-z_$][\w$]*)\s*(?:<[^<>()]*>)?\(/g;
+/** Only the last eight owners: a longer chain of names would be read again from each of its parts. */
+const CALL = /(?<![\w$])((?:[A-Za-z_$][\w$]*\s*[!?]*\.\s*){0,8})([A-Za-z_$][\w$]*)\s*(?:<[^<>()]*>)?\(/g;
 const NOT_A_CALL = /^(?:if|for|while|switch|return|await|catch|function|async|typeof|super|require|import|def|elif|not|and|or|in|is|lambda|Depends|Security)$/;
 /** A function longer than this is generated, and says nothing that can be trusted. */
 export const TOO_LONG = 120_000;
@@ -174,13 +177,18 @@ export function journeyOf(graph: ProjectGraph, c: RouteCheck): Journey {
     for (const m of flow.text(file).matchAll(/\b(?:APIRouter|FastAPI)\(/g)) for (const d of insideParens(flow.text(file), m.index + m[0].length - 1).matchAll(/\b(?:Depends|Security)\(\s*((?:\w+\.)*\w+)/g)) open(d[1]!, file, guards);
     guards.push(...pyHooks(graph));
   }
-  const all = unique([...handlers, ...guards]);
+  return { handlers: unique(handlers), guards: unique(guards), all: reachedFrom(graph, [...handlers, ...guards]), unseen };
+}
+
+/** These functions, and the ones of the project that they call, three calls deep. */
+export function reachedFrom(graph: ProjectGraph, start: Unit[]): Unit[] {
+  const all = unique(start);
   let front = all;
   for (let depth = 0; depth < 3 && all.length < 80; depth++) {
     front = unique(front.flatMap((u) => callsOf(graph, u).flatMap((x) => (x.to.length === 1 ? x.to : [])))).filter((u) => !all.includes(u));
     all.push(...front);
   }
-  return { handlers: unique(handlers), guards: unique(guards), all, unseen };
+  return all;
 }
 
 const middlewares = new WeakMap<ProjectGraph, Array<[string, ReturnType<typeof findNextMiddleware>[number]]>>();

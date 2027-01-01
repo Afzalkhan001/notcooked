@@ -1,4 +1,5 @@
 // Code that reaches the browser.
+import path from 'node:path';
 import { firstArg, insideParens, lineAt, maskComments, splitArgs } from '../../code.js';
 import type { ProjectGraph } from '../../graph.js';
 import { isBundle, isTestFile } from '../../util.js';
@@ -56,6 +57,9 @@ export class Browser {
   /** Minified code compares the same few names thousands of times. */
   private readonly values = new Map<string, Piece | undefined>();
   private readonly filled = new Map<string, boolean>();
+  private readonly firstSet = new Map<string, string>();
+  /** Pages share most of their parts. */
+  private readonly steps = new Map<string, { next: Piece[]; actions: From[] }>();
   private listed?: string[];
   private shared?: Map<string, string[]>;
 
@@ -92,7 +96,7 @@ export class Browser {
     for (const rel of out) {
       const text = this.text(rel);
       for (const [local, imp] of this.imports(rel)) {
-        const to = this.graph.resolveJs(rel, imp.source).target;
+        const to = this.target(rel, imp.source);
         const f = to ? this.graph.files.get(to) : undefined;
         if (!to || !f || seen.has(to) || !['ts', 'tsx', 'js'].includes(f.lang) || isBundle(f) || isTestFile(to) || NOT_SHIPPED.test(to) || SERVER_FILE.test(to)) continue;
         if (f.facts.directives.includes('use server') || ON_SERVER.test(this.graph.read(to))) continue;
@@ -124,11 +128,11 @@ export class Browser {
   }
 
   /** Scripts of one HTML page share their names: config.js sets CONFIG, and admin.js reads it. */
-  private besides(file: string): string[] {
+  besides(file: string): string[] {
     if (!this.shared) {
       this.shared = new Map();
       for (const [page, f] of this.graph.files) {
-        if (!/\.html?$/i.test(page) || isBundle(f) || isTestFile(page)) continue;
+        if (!MARKUP.test(page) || /\.(?:vue|svelte|astro)$/i.test(page) || isBundle(f) || isTestFile(page)) continue;
         const all = [page, ...this.scriptsOf(page)];
         if (all.length > 1) for (const one of all) this.shared.set(one, [...new Set([...(this.shared.get(one) ?? []), ...all.filter((x) => x !== one)])].slice(0, 20));
       }
@@ -162,6 +166,13 @@ export class Browser {
     return out;
   }
 
+  /** The file behind an import. SvelteKit writes the setting for its own $lib only when it runs. */
+  private target(file: string, from: string): string | undefined {
+    const kit = from.startsWith('$lib') ? /^(?:.*\/)?src\/(?=(?:routes|lib|params)\/)/.exec(file)?.[0] : undefined;
+    const source = kit === undefined ? from : path.posix.relative(path.posix.dirname(file), `${kit}lib${from.slice(4)}`).replace(/^(?!\.)/, './');
+    return this.graph.resolveJs(file, source).target;
+  }
+
   /** Where an imported name is written, past files that only pass it on. */
   origin(file: string, local: string): From | undefined {
     const imp = this.imports(file).get(local);
@@ -169,7 +180,7 @@ export class Browser {
   }
 
   source(file: string, from: string, name: string, hops = 0): From | undefined {
-    const target = this.graph.resolveJs(file, from).target;
+    const target = this.target(file, from);
     if (!target || !this.graph.files.has(target) || isTestFile(target) || isBundle(this.graph.files.get(target)!)) return undefined;
     if (hops > 3 || name === '*' || MARKUP.test(target) || target.endsWith('.json')) return { file: target, name };
     const text = this.text(target);
@@ -225,45 +236,56 @@ export class Browser {
     let front = start;
     for (let depth = 0; depth <= 3 && front.length; depth++) {
       const next: Piece[] = [];
-      const add = (p: Piece | undefined) => p && next.push(p);
       for (const p of front) {
         const key = `${p.file}|${p.at}|${p.text.length}`;
         if (seen.has(key) || pieces.length >= MOST_PIECES || size > MOST_TEXT) continue;
         seen.add(key);
         pieces.push(p);
         size += p.text.length;
-        const words = new Set([...p.text.matchAll(/[A-Za-z_$][\w$]*/g)].map((m) => m[0]));
-        for (const local of this.imports(p.file).keys()) {
-          if (!MARKUP.test(p.file) && !words.has(local)) continue;
-          const from = this.origin(p.file, local);
-          if (!from || /\.(?:json|css)$/.test(from.file)) continue;
-          if (this.graph.files.get(from.file)!.facts.directives.includes('use server')) {
-            actions.set(`${from.file}|${from.name}`, from);
-            continue;
-          }
-          const def = this.define(from.file, from.name);
-          if (!def) continue;
-          const used = new Set([...p.text.matchAll(new RegExp(`(?<![\\w$.])${esc(local)}\\s*\\.\\s*([\\w$]+)\\s*(?:<[^<>()]*>)?\\(`, 'g'))].map((m) => m[1]!));
-          const members = [...used].map((u) => this.member(def, u)).filter((m): m is Piece => !!m);
-          if (members.length) next.push(...members);
-          else add(def);
-        }
-        for (const local of this.locals(p.file)) {
-          if (!words.has(local)) continue;
-          const def = this.define(p.file, local);
-          if (def && (def.at < p.at || def.at >= p.at + p.text.length)) add(def);
-        }
-        // component: () => import('./Admin.vue')
-        for (const m of p.text.matchAll(/\bimport\(\s*(['"`])([^'"`]+)\1\s*\)/g)) {
-          const from = this.source(p.file, m[2]!, 'default');
-          if (from && !/\.(?:json|css)$/.test(from.file)) add(this.define(from.file, 'default'));
-        }
-        // The value of a context is made somewhere else: in its provider.
-        for (const m of p.text.matchAll(/\b(?:useContext|use|inject)\(\s*([A-Z][\w$]*)\s*\)/g)) add({ file: this.origin(p.file, m[1]!)?.file ?? p.file, at: 0, text: this.text(this.origin(p.file, m[1]!)?.file ?? p.file) });
+        let step = this.steps.get(key);
+        if (!step) this.steps.set(key, (step = this.uses(p)));
+        next.push(...step.next);
+        for (const a of step.actions) actions.set(`${a.file}|${a.name}`, a);
       }
       front = next;
     }
     return { pieces, actions: [...actions.values()] };
+  }
+
+  /** The code that one piece uses directly. */
+  private uses(p: Piece): { next: Piece[]; actions: From[] } {
+    const next: Piece[] = [];
+    const actions: From[] = [];
+    const add = (x: Piece | undefined) => x && next.push(x);
+    const words = new Set([...p.text.matchAll(/[A-Za-z_$][\w$]*/g)].map((m) => m[0]));
+    for (const local of this.imports(p.file).keys()) {
+      if (!MARKUP.test(p.file) && !words.has(local)) continue;
+      const from = this.origin(p.file, local);
+      if (!from || /\.(?:json|css)$/.test(from.file)) continue;
+      if (this.graph.files.get(from.file)!.facts.directives.includes('use server')) {
+        actions.push(from);
+        continue;
+      }
+      const def = this.define(from.file, from.name);
+      if (!def) continue;
+      const used = new Set([...p.text.matchAll(new RegExp(`(?<![\\w$.])${esc(local)}\\s*\\.\\s*([\\w$]+)\\s*(?:<[^<>()]*>)?\\(`, 'g'))].map((m) => m[1]!));
+      const members = [...used].map((u) => this.member(def, u)).filter((m): m is Piece => !!m);
+      if (members.length) next.push(...members);
+      else add(def);
+    }
+    for (const local of this.locals(p.file)) {
+      if (!words.has(local)) continue;
+      const def = this.define(p.file, local);
+      if (def && (def.at < p.at || def.at >= p.at + p.text.length)) add(def);
+    }
+    // component: () => import('./Admin.vue')
+    for (const m of p.text.matchAll(/\bimport\(\s*(['"`])([^'"`]+)\1\s*\)/g)) {
+      const from = this.source(p.file, m[2]!, 'default');
+      if (from && !/\.(?:json|css)$/.test(from.file)) add(this.define(from.file, 'default'));
+    }
+    // The value of a context is made somewhere else: in its provider.
+    for (const m of p.text.matchAll(/\b(?:useContext|use|inject)\(\s*([A-Z][\w$]*)\s*\)/g)) add({ file: this.origin(p.file, m[1]!)?.file ?? p.file, at: 0, text: this.text(this.origin(p.file, m[1]!)?.file ?? p.file) });
+    return { next, actions };
   }
 
   // ---------- what a name was set to ----------
@@ -343,7 +365,10 @@ export class Browser {
 
   /** What a variable was first set to, roughly. */
   filledWith(file: string, name: string): string {
-    return new RegExp(`(?<![.\\w$])${esc(name)}(?![\\w$])[^=;\\n]{0,80}=(?![=>])([^;]{0,600})`).exec(this.text(file))?.[1] ?? '';
+    const key = `${file}|${name}`;
+    let first = this.firstSet.get(key);
+    if (first === undefined) this.firstSet.set(key, (first = new RegExp(`(?<![.\\w$])${esc(name)}(?![\\w$])[^=;\\n]{0,80}=(?![=>])([^;]{0,600})`).exec(this.text(file))?.[1] ?? ''));
+    return first;
   }
 
   /** Was it read for the person who is signed in? Their own PIN is no secret from them. */

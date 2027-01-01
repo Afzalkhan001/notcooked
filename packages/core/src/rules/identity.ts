@@ -4,14 +4,16 @@ import { ruleSetting } from '../config.js';
 import type { ProjectGraph } from '../graph.js';
 import type { Finding, Severity } from '../types.js';
 import { isTestFile } from '../util.js';
-import { authMissing, checkRoutes, isAdminPath, isWebhookPath, type RouteCheck } from './auth.js';
+import { allRoutes, authMissing, isAdminPath, isWebhookPath, type RouteCheck } from './auth.js';
 import { closing } from './expressions.js';
 import { finding, type Rule } from './rule.js';
 import { isClientFile } from './secrets.js';
 import { flowOf, type Unit } from './taint.js';
-import { callsOf, esc, type Journey, journeyOf, memoryOf, nextMiddleware, unique } from './identity/journey.js';
+import { callsOf, esc, type Journey, journeyOf, memoryOf, nextMiddleware, reachedFrom, unique } from './identity/journey.js';
+import { ASKS_GATEWAY, cloudHandlers } from './identity/cloud.js';
 import { type Claim, proves, READS_SLOT, SENDS_PROOF, SETS_SLOT, type Via } from './identity/claims.js';
 import { DATA, imported, onlyInDev, type Use, usesOf } from './identity/decides.js';
+import { chosenRoles, signedRequest } from './identity/chosen.js';
 import { answersOf, freshIn, MAKES, show, type Shown } from './identity/codes.js';
 
 // ---------------------------------------------------------------------------
@@ -72,7 +74,9 @@ function explain(use: Use, names: string[], where: string): string {
   const why = claim.via === 'cookie' ? `${many ? 'cookies' : 'a cookie'} without a signature, so a visitor can edit ${many ? 'them' : 'it'} in the browser` : `${many ? `${KIND[claim.via]}s` : `a ${KIND[claim.via]}`} that the caller fills in, so anyone can write anything there`;
   if (claim.what === 'address') return how === 'skips' ? `The sign-in check is skipped when the request says it comes from this machine. \`${claim.name}\` is a request header that the caller can write, so a stranger can send \`127.0.0.1\` or \`localhost\` in it and get in without signing in.` : `${where} is meant for this machine only, but it reads the address from \`${claim.name}\`, a request header that the caller can write. A stranger can send \`127.0.0.1\` in it and get in.`;
   if (how === 'skips') return `The check of who is calling is skipped depending on ${list(names)}, ${why}. A stranger only has to send it to get past the check.`;
-  if (claim.what === 'role' || claim.what === 'flag' || claim.what === 'blob' || (how === 'access' && claim.what !== 'id' && claim.what !== 'object')) return `${where} decides who may go on by ${list(names)}, ${why}. ${claim.what === 'role' ? 'A stranger can call it as an administrator' : claim.what === 'blob' ? 'A stranger can pass as somebody who is signed in' : 'A stranger only has to send it to get in'}${claim.via === 'cookie' ? ' by changing one word' : ''}.`;
+  if (use.account === 'seen') return `${where} checks who is signed in, but decides by ${list(names)} what they may do, ${why}. Anyone with an account only has to send the right word to be let in.`;
+  if (use.account) return `${where} decides by ${list(names)} what somebody may do, ${why}. Signing in first does not help: anyone with an account only has to send the right word to be let in.`;
+  if (claim.what === 'role' || claim.what === 'group' || claim.what === 'flag' || claim.what === 'blob' || (how === 'access' && claim.what !== 'id' && claim.what !== 'object')) return `${where} decides who may go on by ${list(names)}, ${why}. ${claim.what === 'role' ? 'A stranger can call it as an administrator' : claim.what === 'blob' ? 'A stranger can pass as somebody who is signed in' : 'A stranger only has to send it to get in'}${claim.via === 'cookie' ? ' by changing one word' : ''}.`;
   if (how === 'token') return `${where} makes a sign-in token for the account named in ${list(names)}, ${why}. By sending another person’s id, a stranger is signed in as them.`;
   const theirs = claim.what === 'tenant' ? 'another company’s' : 'another person’s';
   return `${where} believes ${list(names)}, ${why}. By sending ${theirs} id, a stranger ${use.change ? 'changes their data' : how === 'owner' ? 'gets their data' : 'is treated as them'}.`;
@@ -99,9 +103,9 @@ export const trustedCaller: Rule = {
         const { claim } = use;
         if (seen(claim.file, claim.line)) continue;
         const sent = claim.via === 'header' || claim.via === 'cookie';
-        const role = claim.what === 'role' || claim.what === 'blob' || use.how === 'skips' || use.how === 'token';
+        const role = claim.what === 'role' || claim.what === 'group' || claim.what === 'blob' || use.how === 'skips' || use.how === 'token';
         // Reading the rows of one person at a time is bad, but not as bad as a door for everybody.
-        const severity: Severity = role || (sent && (use.change || (severe && use.how !== 'owner'))) ? 'critical' : 'high';
+        const severity: Severity = use.account ? 'high' : role || (sent && (use.change || (severe && use.how !== 'owner'))) ? 'critical' : 'high';
         const unit = flowOf(graph).units.find((u) => u.file === claim.file && u.line <= claim.line && u.line + u.text.split('\n').length > claim.line && u.text.split('\n')[claim.line - u.line]?.trim());
         const key = `${claim.file}:${unit?.line ?? claim.line}:${use.how === 'skips'}`;
         const rank = RANK[severity] * 4 + (role ? 2 : 0) + (use.how === 'owner' ? 1 : 0);
@@ -114,7 +118,7 @@ export const trustedCaller: Rule = {
       }
     };
 
-    for (const c of checkRoutes(graph)) {
+    for (const c of allRoutes(graph)) {
       if (c.devOnly || c.maybeMounted || isWebhookPath(c.path) || SIGNED_OUT.test(c.path)) continue;
       const way = journeyOf(graph, c);
       const where = `${c.route.method === 'ALL' || c.route.framework === 'next-page' ? '' : `${c.route.method} `}${c.path}`;
@@ -122,7 +126,12 @@ export const trustedCaller: Rule = {
       const uses = unique(way.all)
         .flatMap((u) => usesOf(graph, u, c.path).map((use) => ({ u, use })))
         .filter(({ u, use }) => !setElsewhere(graph, use.claim) && (!middle.has(u.file) || looksAt(graph, u.file, c.path)));
-      if (!uses.length) continue;
+      const django = c.route.framework === 'django';
+      const account = (c.isProtected && !django) || way.all.some((u) => proves(graph, u)) ? 'seen' : django || way.unseen || c.elsewhere ? 'unseen' : undefined;
+      const chosen = chosenRoles(graph, way.all).filter((claim) => !setElsewhere(graph, claim) && !seen(c.file, c.route.line));
+      if (chosen.length && !signedRequest(way.all, [...c.route.guards, ...c.mountGuards])) take(chosen.map((claim): Use => ({ claim, how: 'access', change: false, account })), where, true);
+      // The login of Django can sit in its settings or in urls.py, so only what holds behind a login too is said.
+      if (!uses.length || django) continue;
       const skips = uses.filter((x) => x.use.how === 'skips').map((x) => x.use);
       const rest = uses.filter((x) => x.use.how !== 'skips').map((x) => x.use);
       const severe = c.writes || isAdminPath(c.path) || way.handlers.some((u) => PEOPLE.test(u.text));
@@ -136,6 +145,13 @@ export const trustedCaller: Rule = {
       if (c.route.framework === 'next-page' && !way.all.some((u) => !middle.has(u.file) && DATA.test(u.text))) continue;
       if (seen(c.file, c.route.line)) continue;
       take(rest, where, severe);
+    }
+
+    for (const { u, where } of cloudHandlers(graph)) {
+      if (seen(u.file, u.line) || SIGNED_OUT.test(`/${snake(u.name ?? '').replace(/_/g, '-')}/${u.file}`)) continue;
+      const reached = reachedFrom(graph, [u]);
+      const uses = reached.flatMap((x) => usesOf(graph, x, where)).filter((x) => !setElsewhere(graph, x.claim));
+      if (uses.length && !reached.some((x) => proves(graph, x) || ASKS_GATEWAY.test(x.text)) && !SENDS_PROOF.test(u.text)) take(uses, where, reached.some((x) => PEOPLE.test(x.text)));
     }
 
     // `export async function removeUser(id, isAdmin)`: a server action is an address that anyone can call.
@@ -171,12 +187,27 @@ const HANDED_OUT = /domain|dns|webhook|coupon|promo|voucher|gift|referral|invit|
 const FROM_THEIR_PHONE = /\bt\.me\/|wa\.me\/|api\.whatsapp\.com|telegram\.me|['"`]sms:|\btg:\/\//;
 const SIGNED_IN =
   /\b(?:getServerSession|unstable_getServerSession|getIronSession|currentUser|getAuth|getClaims|validateSession|jwtVerify|verifyIdToken|getToken)\s*\(|(?<![\w$.])auth\s*\(\s*\)|\bauth\s*\.\s*(?:protect|getUser|getSession)\b|\b(?:get|require|ensure|check|load)_?(?:current_?)?(?:auth\w*|user|session|login|admin|member)\s*\(|\brequire_?(?:auth|user|login|admin|session)\w*|\bwithAuth\b|\bis_?authenticated\b|\bauthenticate\w*|\bjwt\s*\.\s*(?:verify|decode)|\bverify_?(?:access_?|session_?|auth_?)?(?:token|jwt|session)\s*\(|\breq(?:uest)?\s*[!?]*\.\s*(?:user|auth|userId|session\s*[!?]*\.\s*user\w*)\b|\bsession\s*[!?]*\.\s*user|\b(?:ctx|c|res\.locals|locals)\s*\.\s*(?:state\.)?user\b|\bcontext\s*[!?]*\.\s*auth\b|headers?\s*[!?]*\.?\s*(?:get)?\s*[([]?\s*['"`]?authorization\b|\blogin_required\b|\bjwt_required\b|\bcurrent_user\b|\bHTTPBearer\b|\bOAuth2PasswordBearer\b|\bget_jwt_identity\b|\bsession\s*\[\s*['"]user/i;
-const ADMIN_ONLY = /\brequire_?(?:super_?)?admin\b|\b(?:role|isAdmin|is_admin|is_staff|is_superuser)\b|process\.env\.\w*(?:SECRET|KEY|TOKEN)\w*\s*[!=]==?|[!=]==?\s*(?:`[^`]*\$\{\s*)?process\.env\.\w*(?:SECRET|KEY|TOKEN)|timingSafeEqual|compare_digest/i;
+const ADMIN_ONLY = /\brequire_?(?:super_?)?admin\b|\b(?:isAdmin|is_admin|is_staff|is_superuser)\b|process\.env\.\w*(?:SECRET|KEY|TOKEN)\w*\s*[!=]==?|[!=]==?\s*(?:`[^`]*\$\{\s*)?process\.env\.\w*(?:SECRET|KEY|TOKEN)|timingSafeEqual|compare_digest/i;
 /** The caller hands in a code or a password that is then checked, and gets the next thing in return. */
 const GAVE_PROOF = /\{[^{}]*\b(?:otp|code|pin|token|current_?[pP]assword)\b[^{}]*\}\s*=\s*(?:await\s+)?(?:req|request|ctx|c\.|\w*[bB]ody|\w+\.(?:safeP|p)arse)|\b(?:req(?:uest)?\s*\.\s*(?:body|json)|body|payload|data|input)\s*[!?]*(?:\.\s*|\[\s*['"]|\.get\(\s*['"])(?:otp|code|pin|token|current_?[pP]assword)\b(?!\s*=[^=])|\b(?:bcrypt|argon2)\w*\s*\.\s*(?:compare|verify|checkpw)|\b(?:check|verify|compare)_?[pP]assword\w*\s*\(/;
 
 const FIX_CODE = 'Answer only that it was sent, for example `{ ok: true }`, and give the same answer when the account does not exist. The code or link goes out by email or text message and nowhere else. To see it while you build, write it to the server log in development only.';
 const FIX_ENV = 'Keep it on the server: call the other service from here and return only the result. Then replace the key, because anyone may have read it already.';
+
+/** Where the roles are named: `require_role("nurse", "manager")`, `user.role !== 'driver'`, `['driver'].includes(user.role)`, `role in ("nurse",)`, `OFFICE_ROLES = ['planner']`. */
+const NAMES_ROLES = /\b\w*roles?\w*\s*\(([^()]*)\)|\brole\b['"\]]*\s*[!=]==?\s*(['"][\w:-]+['"])|(\[[^\][]*\])\s*\.\s*includes\([^()]*role\b|\brole\b['"\]]*\s+(?:not\s+)?in\s+([[({][^\])}]*)|\b\w*roles?\s*(?::[^=]{0,60})?=\s*(?:new\s+Set\(\s*)?([[({][^\])}]*)/gi;
+
+/**
+ * Is this only for the people who run the app? A role in the check is enough to keep quiet, unless the code names the
+ * roles and all of them are ordinary ones: a driver should not hold the key of the server either.
+ */
+function forAdmins(way: Journey, guards: string[]): boolean {
+  const texts = [...way.all.map((u) => u.text), ...guards];
+  if (texts.some((t) => ADMIN_ONLY.test(t))) return true;
+  const lines = texts.filter((t) => /role/i.test(t)).flatMap((t) => t.split('\n')).filter((l) => l.length < 1000 && /role/i.test(l));
+  const roles = lines.flatMap((l) => [...l.matchAll(NAMES_ROLES)].flatMap((m) => m.slice(1).join(' ').match(/(?<=['"])[A-Za-z][\w:-]*(?=['"])/g) ?? []));
+  return lines.some((l) => /\brole\b/i.test(l)) && (!roles.length || roles.some((r) => /admin|owner|super|root|system|operat/i.test(r)));
+}
 
 /** `requestMagicLink` becomes `request_Magic_Link`, so that words can be told apart. */
 const snake = (name: string) => name.replace(/([a-z\d])(?=[A-Z])/g, '$1_');
@@ -218,7 +249,8 @@ export const codeInAnswer: Rule = {
         if (onlyInDev(graph, s.u.file, line) || out.some((o) => o.file === s.u.file && Math.abs(o.line - line) <= 1)) continue;
         if (route && declaredWithout(graph, route, s, handlers)) continue;
         if (s.env) {
-          if (signedIn(way, ADMIN_ONLY)) continue;
+          // In Django, a check for admins can sit around the view in urls.py.
+          if (route?.route.framework === 'django' || forAdmins(way, route ? [...route.route.guards, ...route.mountGuards] : [])) continue;
           const known = signedIn(way, SIGNED_IN) || way.unseen || elsewhere;
           out.push(
             finding(
@@ -252,11 +284,15 @@ export const codeInAnswer: Rule = {
         );
       }
     };
-    for (const c of checkRoutes(graph)) {
+    for (const c of allRoutes(graph)) {
       if (c.devOnly || c.route.framework === 'next-page') continue;
       const way = journeyOf(graph, c);
       if (!way.all.some((u) => MAKES.test(u.text) || /generate\w*link|process\.env|Deno\.env|import\.meta\.env|os\.(?:environ|getenv)|settings\.|config|jwt\.(?:sign|encode)|(?:generate|make|create|random)_?\w*(?:otp|code|pin)/i.test(u.text)) && !/[A-Z]{3,}_(?:KEY|TOKEN|SECRET)/.test(c.body)) continue;
-      look(way.handlers, way, c.path, `${c.route.method === 'ALL' ? '' : `${c.route.method} `}${c.path}`, c.elsewhere && c.route.framework !== 'supabase-fn', c.route.framework === 'firebase-fn' || way.handlers.some((u) => u.lang === 'js' && u.params.some((p) => p.names[0]?.name === 'reply')), c);
+      look(way.handlers, way, c.path, `${c.route.method === 'ALL' ? '' : `${c.route.method} `}${c.path}`, (c.elsewhere && c.route.framework !== 'supabase-fn') || c.route.framework === 'django', c.route.framework === 'firebase-fn' || way.handlers.some((u) => u.lang === 'js' && u.params.some((p) => p.names[0]?.name === 'reply')), c);
+    }
+    for (const { u, where } of cloudHandlers(graph)) {
+      const all = reachedFrom(graph, [u]);
+      if (!all.some((x) => ASKS_GATEWAY.test(x.text))) look([u], { handlers: [u], guards: [], all, unseen: false }, `${u.file.replace(/\.\w+$/, '')}/${u.name ?? ''}`, where, false, true);
     }
     for (const u of flowOf(graph).units) {
       if (!u.action || u.route || !u.name || isClientFile(graph, u.file)) continue;

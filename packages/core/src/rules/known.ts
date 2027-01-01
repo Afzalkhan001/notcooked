@@ -11,6 +11,7 @@ import { flowOf } from './taint.js';
 import { insistsOn, mustBeSet, onlyInDev, shipped } from './known/reading.js';
 import { known, type Known } from './known/values.js';
 import { composeKeys, deployedVars, says, signingKeys } from './known/keys.js';
+import { linkKeys } from './known/links.js';
 import { DEMO, fixedAnswers, IS_ADMIN, PRETEND, SWITCH } from './known/compared.js';
 import { adminPasswords, deployAdmins, MADE_ON_REQUEST, MIGRATION, runsAtStart, SEED, sqlAdmins } from './known/accounts.js';
 import { answerUnused, checkerSkipsPassword, passwordSkipped } from './known/logins.js';
@@ -68,6 +69,17 @@ export const knownLogin: Rule = {
             k.line,
             `${k.env ? `If ${k.env} is not set, the secret key that proves who is signed in is the one written here.` : 'The secret key that proves who is signed in is written here.'} Anyone who has seen the code or tries common words can make a valid sign-in for any account, admins included.${used}`,
             `Read it from the environment and stop when it is missing: ${py ? `\`os.environ["${name}"]\` raises an error by itself` : `\`if (!process.env.${name}) throw new Error("${name} is missing")\``}. Set a long random value on the server (\`openssl rand -hex 32\`). Changing it signs everyone out, which ends any sign-in a stranger already made.`,
+            'critical',
+          );
+        }
+        for (const e of signs ? linkKeys(graph, u) : []) {
+          const k = known(graph, e);
+          if (!k || !counts(k, e.file) || onlyInDev(graph, e.file, e.line)) continue;
+          add(
+            k.file,
+            k.line,
+            `${k.env ? `If ${k.env} is not set, the key that signs these links is the one written here.` : 'The key that signs these links is written here.'} Such a link signs somebody in, so anyone who has seen the code can write one for the account of another person.${k.file === e.file ? '' : ` It is used in ${e.file}:${e.line}.`}`,
+            `Read the key from the environment, stop when it is missing, and set a long random value on the server (\`openssl rand -hex 32\`). Links that were already sent stop working then, so send them again.`,
             'critical',
           );
         }

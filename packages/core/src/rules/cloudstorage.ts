@@ -1,11 +1,11 @@
 // Private files that are opened to everyone in Azure, Google Cloud and AWS. Part of public-bucket.
-import { insideParens, lineAt, maskComments } from '../code.js';
+import { insideParens, lineAt, maskComments, splitArgs } from '../code.js';
 import type { ProjectGraph } from '../graph.js';
-import { runs, flag, isPractice, known, resources, texts } from '../infra.js';
+import { flag, instances, isPractice, known, oncePerPlace, type Resource, resources, runs, spot, statements, texts } from '../infra.js';
 import { get, isTrue, items, str } from '../parse/config.js';
 import type { Finding, Severity } from '../types.js';
 import { isBundle, isTestFile } from '../util.js';
-import { PRIVATE_FILES, SHOWN, words } from './platform.js';
+import { PRIVATE_FILES, PRIVATE_FIX, SHOWN, words } from './platform.js';
 import { finding, type Rule } from './rule.js';
 
 const EVERYONE = /\ball(?:Authenticated)?Users\b/i;
@@ -18,13 +18,17 @@ const personal = (...names: string[]): boolean => {
   return PRIVATE_FILES.test(about) && !SHOWN.test(about);
 };
 
+/** What a call is given when it saves a file for everyone: Google's words, and Amazon's. */
+const GOOGLE_OPEN = /\bpublic\s*:\s*true\b|\bpredefined_?acl["']?\s*[:=]\s*["']publicRead(?:Write)?["']/i;
+const AMAZON_OPEN = /\bacl["']?\s*:\s*["']public-read(?:-write)?["']/i;
+
 const EXPIRING = 'and hand out links that expire after a few minutes, once you have checked who is asking';
 
 export function cloudFiles(rule: Rule, graph: ProjectGraph): Finding[] {
   const out: Finding[] = [];
-  const read = (file: string, line: number, name: string, how: string, severity: Severity = 'high') => out.push(finding(rule, file, line, `Anyone on the internet can open the files in ${name ? `"${name}"` : 'this storage'} without signing in.`, `${how}, ${EXPIRING}.`, severity));
+  const read = (file: string, line: number, name: string, how: string, severity: Severity = 'high', note = '') => void (isPractice(file) || out.push(finding(rule, file, line, `Anyone on the internet can open the files in ${name ? `"${name}"` : 'this storage'} without signing in${note}.`, `${how}, ${EXPIRING}.`, severity)));
   const write = (file: string, line: number, name: string) => out.push(finding(rule, file, line, `Anyone on the internet can add, replace or delete files in ${name ? `"${name}"` : 'this storage'}, at your cost and under your name.`, 'Remove this right for everyone. Let your server write the files, or give a signed-in person a link for one upload that expires (`getSignedUrl`).', 'critical'));
-  const all = resources(graph).filter((r) => !r.data && !isPractice(r.file));
+  const all = resources(graph).filter((r) => !r.data && !isPractice(r.file)).flatMap((r) => instances(graph, r));
   const azure = azureAccount(graph);
 
   for (const r of all) {
@@ -35,7 +39,11 @@ export function cloudFiles(rule: Rule, graph: ProjectGraph): Finding[] {
     if (azure && /storagecontainer$|blobservicescontainers$|storageblobcontainer$|blobcontainer$/.test(r.id)) {
       const key = get(r.body, 'container_access_type') ? 'container_access_type' : 'publicAccess';
       const name = (named('name') || named('containerName') || r.name).split('/').at(-1)!;
-      if (/^(?:blob|container)$/i.test(named(key)) && personal(name, r.name)) read(r.file, line(key), name, 'Set the access of the container to private', azure);
+      const access = value(key);
+      if (access && /^(?:blob|container)$/i.test(access.text ?? '') && personal(name, r.name)) {
+        const at = spot(r, access);
+        read(at.file, at.line, name, 'Set the access of the container to private', azure, at.note);
+      }
     }
 
     if (/^(?:google|gcp)storage(?:bucketiam(?:member|binding)|bucketaccesscontrol|defaultobjectaccesscontrol|objectaccesscontrol|bucketacl|defaultobjectacl)$/.test(r.id)) {
@@ -89,20 +97,62 @@ export function cloudFiles(rule: Rule, graph: ProjectGraph): Finding[] {
   for (const [file, rec] of graph.files) {
     if (!['ts', 'tsx', 'js', 'py'].includes(rec.lang) || isTestFile(file) || isPractice(file) || isBundle(rec)) continue;
     const raw = graph.read(file);
-    if (!/ContainerClient|createContainer|create_container|makePublic|make_public|napshot_?[Aa]ttribute/.test(raw)) continue;
+    if (!/ContainerClient|createContainer|create_container|makePublic|make_public|grantPublicAccess|grant_public_access|napshot_?[Aa]ttribute|predefined_?[Aa]cl|\bpublic\s*:\s*true|lib-storage|multer-?[sS]3|\bacl\s*\.\s*\w/.test(raw)) continue;
     const text = maskComments(raw, rec.lang);
-    for (const m of text.matchAll(/\b(create|createIfNotExists|createContainer|create_container|setAccessPolicy|set_container_access_policy|makePublic|make_public|modifyDBSnapshotAttribute|modify_db_snapshot_attribute|ModifyDBSnapshotAttributeCommand)\s*\(/g)) {
+    for (const m of text.matchAll(/\b(create|createIfNotExists|createContainer|create_container|setAccessPolicy|set_container_access_policy|makePublic|make_public|grantPublicAccess|grant_public_access|save|copy|createWriteStream|upload|upload_from_\w{4,8}|Upload|multerS3|modifyDBSnapshotAttribute|modify_db_snapshot_attribute|ModifyDBSnapshotAttributeCommand)\s*\(/g)) {
       const args = insideParens(text, m.index + m[0].length - 1);
       const line = lineAt(text, m.index);
       if (/napshot/.test(m[1]!)) {
         if (/\bValuesToAdd["']?\s*[:=]\s*\[\s*["']all["']/.test(args)) snapshot(file, line);
         continue;
       }
-      const google = /^make_?public$/i.test(m[1]!);
+      const open = opening(m[1]!, args, raw);
+      if (open !== undefined) {
+        if (open >= 0 && personal(trail(text, m.index, args))) read(file, lineAt(text, m.index + m[0].length + open), '', 'Leave out the option that opens the file to everyone');
+        continue;
+      }
+      const google = /^make_?public$|^grant_?public/i.test(m[1]!);
       if (!google && (!azure || !/\b(?:access|public_access)\s*[:=]\s*(?:["'](?:blob|container)["']|\w*\.?PublicAccess\.(?:blob|container)\b)|^\s*["'](?:blob|container)["']/i.test(args))) continue;
       const said = trail(text, m.index, args);
       if (personal(said)) read(file, line, '', google ? 'Remove this call' : 'Create the container without public access', google ? 'high' : azure);
     }
+    // Google's list of who may open one file: `file.acl.add({ entity: 'allUsers', … })`, `blob.acl.all().grant_read()`
+    for (const m of text.matchAll(/\bacl(?:\.(?:default|readers|owners))*\.(add|addAllUsers|save_?predefined|all\(\)\.grant_(?:read|write|owner))\s*\(/gi)) {
+      const args = insideParens(text, m.index + m[0].length - 1);
+      const forAll = /^add$/i.test(m[1]!) ? EVERYONE.test(args) : /^save/i.test(m[1]!) ? /publicRead/.test(args) : true;
+      if (!forAll) continue;
+      if (WRITES.test(args) || /owners|grant_(?:write|owner)/i.test(m[0])) write(file, lineAt(text, m.index), '');
+      else if (personal(trail(text, m.index, args))) read(file, lineAt(text, m.index), '', 'Remove this call');
+    }
+  }
+  return oncePerPlace(out);
+}
+
+/** Where the options of a call that saves a file open it to everyone, -1 when they do not. Undefined for calls that save nothing. */
+function opening(name: string, args: string, file: string): number | undefined {
+  if (!/^(?:save|copy|createWriteStream|upload\w*|Upload|multerS3)$/.test(name)) return undefined;
+  if (/^[Um]/.test(name)) return args.search(AMAZON_OPEN);
+  // The options come last. What comes first in `invoice.save({ public: true })` is a record.
+  const from = /^(?:save|copy|upload)$/.test(name) ? (splitArgs(args)[0]?.length ?? 0) : 0;
+  const at = /bucket|storage/i.test(file) ? args.slice(from).search(GOOGLE_OPEN) : -1;
+  return at < 0 ? -1 : from + at;
+}
+
+/** Bucket policies in blocks and in code: `principals { identifiers = ["*"] }`, `new iam.AnyPrincipal()`. `done` is what was found in them as text. */
+export function openPolicies(rule: Rule, graph: ProjectGraph, done: Finding[]): Finding[] {
+  const out: Finding[] = [];
+  const all = resources(graph);
+  for (const s of statements(graph)) {
+    if (!s.allow || s.conditions.length || !s.principals.includes('*') || !s.actions.some((a) => /^(?:s3:)?(?:\*|get\*|getobject\*?)$/.test(a)) || isPractice(s.file)) continue;
+    if (done.some((f) => f.file === s.file && (!/\.tf$/.test(s.file) || Math.abs(f.line - s.principalLine) < 2))) continue;
+    const about = s.resources.join(' ');
+    const bucket = /\baws_s3_bucket\.([\w-]+)/.exec(about)?.[1];
+    const of = (kind: string): Resource[] => all.filter((r) => bucket && r.kind === kind && (r.name === bucket || str(r.body, 'bucket').includes(`aws_s3_bucket.${bucket}.`)));
+    const made = of('aws_s3_bucket').find((r) => r.name === bucket);
+    // A website is meant to be read, and Amazon refuses the policy when the bucket blocks public access.
+    if (get(made?.body, 'website') || of('aws_s3_bucket_website_configuration').length) continue;
+    if (of('aws_s3_bucket_public_access_block').some((r) => ['block_public_policy', 'restrict_public_buckets'].some((k) => isTrue(known(graph, r, get(r.body, k)))))) continue;
+    if (personal(about, (made && known(graph, made, get(made.body, 'bucket'))?.text) ?? '')) out.push(finding(rule, s.file, s.principalLine, 'Private files are made public here, so anyone who gets or guesses an address can open them without signing in.', PRIVATE_FIX));
   }
   return out;
 }
@@ -138,5 +188,5 @@ function trail(text: string, at: number, args: string): string {
     said += ` ${(names = found.join(' '))}`;
   }
   const holder = [...before.matchAll(/\bdef\s+(\w+)|\bfunction\s+([\w$]+)|\b(?:const|let)\s+([\w$]+)\s*=\s*(?:async\s*)?(?:\([^()]*\)|\w+)\s*(?::[^=]+)?=>/g)].at(-1);
-  return `${said.replace(/\b(?:content_?type|mime)\w*["']?\s*[:=][^,)}]*|public_?access|make_?public|\bids?\b|\bexport\s+(?=async|function|const|default|class)/gi, ' ')} ${holder?.slice(1).find(Boolean) ?? ''}`;
+  return `${said.replace(GOOGLE_OPEN, ' ').replace(AMAZON_OPEN, ' ').replace(/\b(?:content_?type|mime)\w*["']?\s*[:=][^,)}]*|public_?access|make_?public|\bids?\b|\bexport\s+(?=async|function|const|default|class)/gi, ' ')} ${holder?.slice(1).find(Boolean) ?? ''}`;
 }

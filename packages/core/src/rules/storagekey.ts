@@ -1,12 +1,12 @@
 // path-traversal in cloud storage. A bucket has no folders to break out of: the name of another person's file is enough
 // to read, replace or delete it. So the question here is not "can it contain ../" but "who decides which file it is".
-import { insideParens, splitArgs } from '../code.js';
+import { splitArgs } from '../code.js';
 import type { ProjectGraph } from '../graph.js';
 import type { Finding } from '../types.js';
 import { isTestFile } from '../util.js';
 import { isAdminPath } from './auth.js';
-import { closing } from './expressions.js';
-import { callsTo, eachUnit, expanded } from './injection.js';
+import { callsTo, eachUnit, expanded } from './calls.js';
+import { closing, withoutStrings } from './expressions.js';
 import { finding, type Rule } from './rule.js';
 import type { Flow, Unit } from './taint.js';
 
@@ -40,6 +40,19 @@ function property(args: string, name: string, depth = 0): string | undefined {
 }
 const named = (args: string, name: string) => splitArgs(args).map((a) => new RegExp(String.raw`^\s*${name}\s*=(?!=)\s*([\s\S]+)$`).exec(a)?.[1]?.trim()).find((x) => x !== undefined);
 
+/** Is this a bucket? `uploads` and `homework()` are, when that is how they were made here or in another file. */
+function isBucket(flow: Flow, u: Unit, receiver: string): boolean {
+  if (/bucket/i.test(receiver)) return true;
+  const made = (text: string | undefined) => /\.\s*(?:get_)?bucket\s*\(/.test(text ?? '');
+  const [, owner, name, call] = /^((?:[\w$]+\.)*)([\w$]+)(\()?/.exec(receiver.replace(/\s/g, '')) ?? [];
+  if (!name) return false;
+  if (call) return made(flow.resolve(u.file, name, owner!.slice(0, -1))?.text);
+  return !owner && (flow.assignsOf(u).some((a) => a.names.includes(name) && (made(a.rhs) || (a.rhs.endsWith(')') && a.rhs !== receiver && !a.rhs.includes(name) && isBucket(flow, u, a.rhs)))) || made(flow.constant(u.file, name)));
+}
+
+/** The object before `.file(` or `.blob(`: a name, or a call without much in it. */
+const RECEIVER = String.raw`(?<![\w$.)])((?:[\w$]+(?:\([^()]*\))?\s*\.\s*){0,3}[\w$]+(?:\([^()]*\))?)\s*\.\s*`;
+
 function sinksIn(flow: Flow, u: Unit): Sink[] {
   const out: Sink[] = [];
   const file = flow.text(u.file);
@@ -57,13 +70,15 @@ function sinksIn(flow: Flow, u: Unit): Sink[] {
       if (/PresignedPost/.test(c.name) && /^['"][^'"]*\$\{filename\}['"]$/.test(key ?? '')) out.push({ key: 'filename', op: 'write', line: c.line, at: -1, around: key! });
       else push(c, key, op);
     }
-    if (/@google-cloud\/storage|firebase-admin/.test(file)) {
-      for (const c of callsTo(flow, u, /\b(?:\w*[bB]ucket\w*|\w+\.bucket\([^()]*\)|getStorage\(\)\.bucket\([^()]*\))\s*\.\s*file\s*\(/g)) {
+    if (/\.\s*file\s*\(/.test(u.text)) {
+      for (const c of callsTo(flow, u, new RegExp(`${RECEIVER}file\\s*\\(`, 'g'))) {
+        if (!isBucket(flow, u, c.name.replace(/\s*\.\s*file$/, ''))) continue;
         const next = /^\s*\.\s*(\w+)/.exec(u.text.slice(c.end))?.[1] ?? /\.\s*(getSignedUrl|delete|save|createWriteStream|download)\b/.exec(u.text.slice(c.end))?.[1] ?? 'download';
         push(c, splitArgs(c.args)[0], next === 'getSignedUrl' ? (/action\s*:\s*['"]write/.test(u.text.slice(c.end)) ? 'write' : 'link') : opOf(next));
       }
     }
-    if (/@azure\/storage-blob/.test(file)) {
+    if (/blob/i.test(u.text)) {
+      // Only Azure has these, so the file that made the container may be another one.
       for (const c of callsTo(flow, u, /\.\s*(?:getBlockBlobClient|getBlobClient|getAppendBlobClient|deleteBlob|uploadBlockBlob)\s*\(/g)) {
         const next = /^\s*\.\s*(\w+)/.exec(u.text.slice(c.end))?.[1] ?? /\.\s*(upload\w*|delete\w*|generateSasUrl|download\w*)\s*\(/.exec(u.text.slice(c.end))?.[1] ?? '';
         push(c, splitArgs(c.args)[0], /^\.\s*(?:delete|upload)/.test(c.name) ? opOf(c.name) : opOf(next));
@@ -87,8 +102,9 @@ function sinksIn(flow: Flow, u: Unit): Sink[] {
     const key = named(c.args, 'Key') ?? property(c.args, 'Key') ?? (place >= 0 && args[place] && !/^\w+\s*=/.test(args[place]!) ? args[place] : undefined);
     push(c, key, /presigned_url/.test(c.name) ? (/['"]put/.test(c.args) ? 'write' : /['"]delete/.test(c.args) ? 'delete' : 'link') : opOf(c.name));
   }
-  if (/google\.cloud|firebase_admin/.test(file)) {
-    for (const c of callsTo(flow, u, /\bbucket\w*(?:\([^()]*\))?\s*\.\s*blob\s*\(/g)) {
+  if (/\.\s*blob\s*\(/.test(u.text)) {
+    for (const c of callsTo(flow, u, new RegExp(`${RECEIVER}blob\\s*\\(`, 'g'))) {
+      if (!isBucket(flow, u, c.name.replace(/\s*\.\s*blob$/, ''))) continue;
       const next = /\.\s*(upload_\w+|delete|generate_signed_url|download_\w+)\s*\(/.exec(u.text.slice(c.end - 1))?.[1] ?? '';
       push(c, splitArgs(c.args)[0], opOf(next));
     }
@@ -114,6 +130,16 @@ function stored(flow: Flow, u: Unit, expr: string, depth = 0): boolean {
   return flow.assignsOf(u).some((a) => a.names.includes(name) && a.rhs !== expr && ((LOOKUP.test(a.rhs) && !FROM_REQUEST.test(a.rhs)) || stored(flow, u, a.rhs, depth + 1)));
 }
 
+/** Code outside of functions, cut down to the one statement at this place: its neighbours are other routes. */
+function around(u: Unit, at: number): Unit {
+  if (u.name || u.route || at < 0) return u;
+  let from = 0;
+  for (const m of u.text.slice(0, at).matchAll(/^[A-Za-z_$@]/gm)) from = m.index;
+  const end = /\n(?=[A-Za-z_$@])/.exec(u.text.slice(at));
+  const text = u.text.slice(0, from).replace(/[^\n]/g, ' ') + u.text.slice(from, end ? at + end.index : undefined);
+  return { ...u, text, assigns: [] };
+}
+
 /** The start of the key belongs to the person who is signed in, or the file was looked up before. */
 function decidedHere(flow: Flow, u: Unit, s: Sink): boolean {
   if (stored(flow, u, s.key)) return true;
@@ -121,14 +147,16 @@ function decidedHere(flow: Flow, u: Unit, s: Sink): boolean {
   const names = [...from.matchAll(/(?<![.\w$'"])[A-Za-z_$][\w$]*(?:\??\.[\w$]+)*/g)].map((m) => m[0]);
   if (names.some((n) => OWNER.test(n) && !flow.exposure(u, n))) return true;
   if (s.op === 'write' && RANDOM.test(from)) return true;
-  if (names.some((n) => flow.exposure(u, n) && flow.checked(u, n))) return true;
+  // Taken from a list, or a name that nobody guesses. A pattern only says what a name looks like, not whose file it is.
+  if (names.some((n) => flow.exposure(u, n) && ['fixed', 'random'].includes(flow.limit(u, n) ?? ''))) return true;
   const before = u.text.slice(0, s.at);
   if (MAY.test(before) || u.route?.guards.some((g) => /admin|staff/i.test(g)) || isAdminPath(u.route?.path ?? '')) return true;
   // `key.startsWith(`${user.id}/`)`, but not `key.startsWith('uploads/')`, which everybody's files do.
-  if (/\.\s*starts[wW]ith\s*\(\s*(?:f["']|`[^`]*\$\{|[A-Za-z_$][\w$.]*\s*(?:[),+]))/.test(before)) return true;
+  if (/\.\s*starts[wW]ith\s*\(\s*(?:f["']|`[^`]*\$\{|[A-Za-z_$][\w$.]*\s*(?:[(),+]))/.test(before)) return true;
   // Looked up in the database by the same value.
   const theirs = names.filter((n) => flow.exposure(u, n)).map((n) => n.split('.').pop()!.replace(/\$/g, '\\$'));
-  const reads = [...before.matchAll(/\.\s*(?:find\w*|select|eq|where|filter\w*|query|execute|get_or_404|get|first|scalar\w*)\s*\(/g)].map((m) => insideParens(before, m.index + m[0].length - 1));
+  // In `files.get('/thumb', async (req, res) => { …` the call is still open: that is the route itself, not a question to the database.
+  const reads = [...before.matchAll(/\.\s*(?:find\w*|select|eq|where|filter\w*|query|execute|get_or_404|get|first|scalar\w*)\s*\(/g)].map((m) => [m.index + m[0].length, closing(before, m.index + m[0].length - 1)] as const).filter(([, end]) => end < before.length).map(([from, end]) => withoutStrings(before.slice(from, end), u.lang));
   return theirs.some((n) => reads.some((r) => new RegExp(String.raw`(?<![\w$])${n}(?![\w$])`).test(r) && /owner|user|org|tenant|account|team|member|workspace|customer/i.test(r + before)));
 }
 
@@ -153,7 +181,8 @@ export function storageKeys(rule: Rule, graph: ProjectGraph): Finding[] {
     }
   });
   if (!all) return out;
-  const report = (flow: Flow, u: Unit, s: Sink) => {
+  const report = (flow: Flow, whole: Unit, s: Sink) => {
+    const u = around(whole, s.at);
     const visitors = s.at < 0 || (!!flow.exposure(u, s.key) && !decidedHere(flow, u, s));
     if (!visitors) return;
     const reading = s.op === 'read' || s.op === 'link';

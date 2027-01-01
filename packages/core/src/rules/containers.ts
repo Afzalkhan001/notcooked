@@ -3,7 +3,7 @@ import path from 'node:path';
 import ignore from 'ignore';
 import { lineAt, maskComments } from '../code.js';
 import type { ProjectGraph } from '../graph.js';
-import { commands, flag, isLoopback, isPractice, known, manifests, resources, services, workflows } from '../infra.js';
+import { commands, flag, isLoopback, isPractice, known, manifests, onServer, resources, services, workflows } from '../infra.js';
 import { get, isTrue, items, type Node, readHcl, readJson, readObject, readYaml, str, walk } from '../parse/config.js';
 import type { Finding, Severity } from '../types.js';
 import { entropy } from '../util.js';
@@ -334,50 +334,61 @@ export const secretInImage: Rule = {
 // ---------------------------------------------------------------------------
 
 /** Other people's tools that need such rights, by image, name or folder. In doubt this rule is silent. */
-const TOOL = /traefik|portainer|watchtower|sock(?:et)?[-_]?proxy|cadvisor|(?:node|process|dcgm)[-_]?exporter|prometheus|grafana|promtail|fluent-?(?:bit|d)|filebeat|metricbeat|telegraf|netdata|datadog|newrelic|dynatrace|\botel|opentelemetry|sysdig|\bfalco\b|wazuh|crowdsec|trivy|kube-|kubernetes-dashboard|calico|cilium|flannel|metallb|istio|linkerd|envoy|longhorn|\brook|ceph|openebs|\b(?:csi|nfs)\b|velero|rancher|spinnaker|\bargo|\bflux|tekton|jenkins|gitlab|woodpecker|drone\/|buildkit|dind\b|(?:^|[\s/])docker:|\b(?:actions?|act|github|gitea|forgejo|ci)[-_]runner|tailscale|wireguard|openvpn|device-plugin|nvidia\/|operator|controller|crossplane|cert-manager|external-(?:dns|secrets)|ingress|tiller/i;
+const TOOL = /traefik|portainer|watchtower|sock(?:et)?[-_]?proxy|cadvisor|(?:node|process|dcgm)[-_]?exporter|prometheus|grafana|promtail|fluent-?(?:bit|d)|filebeat|metricbeat|telegraf|netdata|datadog|newrelic|dynatrace|\botel|opentelemetry|sysdig|\bfalco\b|wazuh|crowdsec|trivy|kube-|kubernetes-dashboard|calico|cilium|flannel|metallb|istio|linkerd|envoy|longhorn|\brook|ceph|openebs|\b(?:csi|nfs)\b|velero|rancher|spinnaker|\bargo|\bflux|tekton|jenkins|gitlab|woodpecker|drone\/|buildkit|dind\b|(?:^|[\s/])docker:|\b(?:actions?|act|github|gitea|forgejo|ci)[-_]runner|tailscale|wireguard|openvpn|device-plugin|nvidia\/|operator|controller|crossplane|cert-manager|external-(?:dns|secrets)|ingress|tiller|\bk3s\b|binfmt|\bvpn|home-?assistant|frigate/i;
 const TAKEN = 'Whoever finds a hole in this app gets the whole server with everything on it, not only the container.';
 
 type Danger = Pick<Finding, 'line' | 'message' | 'fix'> & { rank: number; severity?: Severity };
 type Value = (n: Node | undefined) => Node | undefined;
 const same: Value = (n) => n;
 
+/** What can be wrong with a container, the worst first. */
+const RIGHTS = 0;
+const SOCKET = 1;
+const FILES = 2;
+const PROGRAMS = 3;
+const ALL = [RIGHTS, SOCKET, FILES, PROGRAMS];
+
 /** The worst that a container may do. `paths` are the folders of the server that it sees (`/from:/to:ro`), `pod` holds the settings of the group. */
-function worst(value: Value, containers: Node[], paths: Node[], pod: Node): Danger | undefined {
+function worst(value: Value, containers: Node[], paths: Node[], pod: Node, ranks = ALL): Danger | undefined {
   const out: Danger[] = [];
   for (const c of containers) {
     const privileged = [get(c, 'privileged'), get(c, 'securityContext.privileged')].find((n) => n && isTrue(value(n)));
     const open = privileged ?? [get(c, 'cap_add'), get(c, 'securityContext.capabilities.add')].find((n) => words(value(n)).some((w) => /^(?:CAP_)?ALL$/i.test(w)));
-    if (open) out.push({ rank: 0, line: open.line, message: `runs with ${privileged ? '`privileged`' : 'every special right (`ALL`)'}, which takes away the wall between the container and the server. ${TAKEN}`, fix: 'Remove the setting. If the app needs one device or one special right, give it only that one, with `devices` or `cap_add`.' });
+    if (open) out.push({ rank: RIGHTS, line: open.line, message: `runs with ${privileged ? '`privileged`' : 'every special right (`ALL`)'}, which takes away the wall between the container and the server. ${TAKEN}`, fix: 'Remove the setting. If the app needs one device or one special right, give it only that one, with `devices` or `cap_add`.' });
   }
   for (const p of paths) {
     const [, from = '', rest = ''] = /^(\$\{[^}]*\}|[^:]+)(.*)$/.exec(p.text ?? '') ?? [];
     const readOnly = /:(?:\w+,)*ro\b/.test(rest);
-    if (/(?:docker|containerd|crio|podman)\.sock\b/.test(p.text ?? '') || /^(?:\/var)?\/run\/?$/.test(from)) out.push({ rank: 1, line: p.line, message: `gets the socket that controls Docker itself${readOnly ? ' (`:ro` does not limit what it accepts)' : ''}. With it, a program can start a new container that owns the server. ${TAKEN}`, fix: 'Remove the mount. If the app really has to start containers, put a filter such as docker-socket-proxy in between and allow only the calls it needs.' });
-    else if (/^\/(?:etc|root|var\/lib\/(?:docker|kubelet))?\/?$/.test(from) && (!readOnly || /^\/(?:root\/?)?$/.test(from))) out.push({ rank: 2, line: p.line, message: `can ${readOnly ? 'read' : 'change'} the server’s own files (\`${from}\`), with the keys and passwords of everything that runs there. ${TAKEN}`, fix: 'Mount only the folder that the app needs, or use a named volume.', severity: readOnly ? 'medium' : undefined });
+    if (/(?:dockerd?|containerd|crio|podman)\.sock\b/.test(p.text ?? '') || /^(?:\/var)?\/run(?:\/(?:containerd|crio|podman|k3s(?:\/containerd)?))?\/?$/.test(from)) {
+      const other = /containerd|crio|k3s/.test(p.text ?? '');
+      out.push({ rank: SOCKET, line: p.line, message: `gets the socket that controls ${other ? 'all containers of the server' : 'Docker itself'}${readOnly ? ' (read-only does not limit what it accepts)' : ''}. With it, a program can start a new container that owns the server. ${TAKEN}`, fix: other ? 'Remove the mount. Kubernetes removes old images and containers by itself. A program that has to do more can ask the cluster, with an account that may do only that.' : 'Remove the mount. If the app really has to start containers, put a filter such as docker-socket-proxy in between and allow only the calls it needs.' });
+    }
+    else if (/^\/(?:etc|root|var\/lib\/(?:docker|kubelet))?\/?$/.test(from) && (!readOnly || /^\/(?:root\/?)?$/.test(from))) out.push({ rank: FILES, line: p.line, message: `can ${readOnly ? 'read' : 'change'} the server’s own files (\`${from}\`), with the keys and passwords of everything that runs there. ${TAKEN}`, fix: 'Mount only the folder that the app needs, or use a named volume.', severity: readOnly ? 'medium' : undefined });
   }
   const pid = [get(pod, 'hostPID'), get(pod, 'pid'), get(pod, 'pid_mode')].find((n) => /^(?:true|host)$/i.test(value(n)?.text ?? ''));
-  if (pid) out.push({ rank: 3, line: pid.line, message: 'sees all programs of the server, not only its own, and can stop them. Whoever finds a hole in this app can do the same.', fix: 'Remove the setting. Containers that have to see each other can share one pod, or use `pid: "service:name"` in compose.', severity: 'medium' });
-  return out.sort((a, b) => a.rank - b.rank)[0];
+  if (pid) out.push({ rank: PROGRAMS, line: pid.line, message: 'sees all programs of the server, not only its own, and can stop them. Whoever finds a hole in this app can do the same.', fix: 'Remove the setting. Containers that have to see each other can share one pod, or use `pid: "service:name"` in compose.', severity: 'medium' });
+  return out.filter((d) => ranks.includes(d.rank)).sort((a, b) => a.rank - b.rank)[0];
 }
 
 const listOf = (n: Node): Node | undefined => get(n, 'containers') ?? get(n, 'container') ?? get(n, 'container_definitions');
 
-/** Kubernetes pods and ECS tasks, wherever they stand in the description of a workload. Start-up containers are left out. */
-function worstInPod(root: Node, about: string, value: Value): Danger | undefined {
+/** Kubernetes pods and ECS tasks, wherever they stand in the description of a workload. Start-up containers are left out.
+ * A DaemonSet is mostly an agent that looks after the servers and has a reason for its rights. `ours` picks the images of the company: with them, only the socket is a finding. */
+function worstInPod(root: Node, about: string, value: Value, ours?: (image: string) => boolean): Danger | undefined {
   const pod = [...walk(root)].find(({ node }) => node.map && listOf(node))?.node;
   // Fargate refuses such settings.
   if (!pod || /FARGATE(?!.*EC2)/.test(words(get(pod, 'requires_compatibilities')).sort().reverse().join(' '))) return undefined;
   const list = value(listOf(pod)) ?? listOf(pod)!;
   // ECS also takes the list as JSON in a text.
   const all = (list.text ? items(readObject(list.text, Math.max(0, list.text.search(/[[{]/)), list.line + (/^[^\n]*\n/.test(list.text) && list.quoted ? 1 : 0))) : items(list)).filter((c) => c.map);
-  const own = all.filter((c) => !TOOL.test(`${about} ${str(c, 'name')} ${str(c, 'image')} ${str(c, 'image.repository')}`));
+  const own = all.filter((c) => !TOOL.test(`${about} ${str(c, 'name')} ${str(c, 'image')} ${str(c, 'image.repository')}`) && (!ours || ours(value(get(c, 'image'))?.text ?? '')));
   const mounts = (from: Node[], v: Node) => from.flatMap((c) => ['volumeMounts', 'volume_mount', 'mountPoints'].flatMap((k) => items(c, k))).filter((m) => (str(m, 'name') || str(m, 'sourceVolume')) === str(v, 'name'));
   const paths = [...items(pod, 'volumes'), ...items(pod, 'volume')].flatMap((v) => {
     const used = mounts(own, v);
     const from = value([get(v, 'hostPath.path'), get(v, 'host.sourcePath'), get(v, 'hostPath')].find((n) => n?.text));
     return !from || (!used.length && mounts(all, v).length) ? [] : [{ line: from.line, text: `${from.text}:${used.length && used.every((m) => isTrue(m, 'readOnly')) ? ':ro' : ''}` }];
   });
-  return own.length ? worst(value, own, paths, pod) : undefined;
+  return own.length ? worst(value, own, paths, pod, ours ? [SOCKET] : ALL) : undefined;
 }
 
 /** A bundle that somebody else publishes: it brings its own resource types, or carries the label of a released chart. */
@@ -386,34 +397,43 @@ const vendored = (graph: ProjectGraph, file: string): boolean => TOOL.test(basen
 /** `ghcr.io/acme/shop:1.2` is `shop`. */
 const short = (image: string) => basename(image.toLowerCase().replace(/@.*$/, '').replace(/:[^/:]*$/, ''));
 
-/** The images that this project builds: compose files, `docker build -t`, and the steps of a workflow. */
-function ownImages(graph: ProjectGraph): Set<string> {
+/** The images that this project builds, in full: compose files, `docker build -t`, and the steps of a workflow. */
+function ownImages(graph: ProjectGraph): string[] {
   const names = services(graph).filter((s) => get(s.body, 'build')).map((s) => str(s.body, 'image'));
   for (const c of builds(graph)) for (const m of c.text.matchAll(/(?:\s-t|\s--tag|\bpush|--destination)[=\s]+["']?([^\s"']+)/g)) names.push(m[1]!);
   for (const w of workflows(graph)) for (const s of w.jobs.flatMap((j) => j.steps)) if (/build-push-action|metadata-action/.test(str(s, 'uses'))) names.push(...`${str(s, 'with.tags')},${str(s, 'with.images')}`.split(/[\s,]+/));
-  return new Set(names.map(short).filter((n) => /\w\w/.test(n)));
+  return names.filter((n) => /\w\w/.test(short(n)));
 }
+
+/** Registries that belong to one company. The long number is Amazon's own account, with the parts of its clusters. */
+const PRIVATE = /^(?:[\w-]+\.azurecr\.(?:io|cn|us)|(?!602401143452)\d{12}\.dkr\.ecr\.[\w-]+\.amazonaws\.com(?:\.cn)?|[\w-]+-docker\.pkg\.dev|registry\.digitalocean\.com)\//;
 
 function containerRisks(rule: Rule, graph: ProjectGraph): Finding[] {
   const out: Finding[] = [];
   const put = (file: string, name: string, d: Danger | undefined) => void (d && out.push(finding(rule, file, d.line, `\`${name}\` ${d.message}`, d.fix, d.severity)));
-  const built = ownImages(graph);
+  const images = ownImages(graph);
+  const built = new Set(images.map(short));
+  const places = new Set(images.map(dirname).filter((d) => d !== '.' && !d.includes('$')));
+  const ours = (image: string) => PRIVATE.test(image) || built.has(short(image)) || places.has(dirname(image));
   // A project whose job is to manage containers needs the socket, so one short note is enough.
   const manages = graph.anyDep(/^(?:dockerode|docker-modem|node-docker-api|@docker\/node-sdk)$/) || graph.pyDeps?.has('docker') || [...graph.files.keys()].some((f) => /(^|\/)(?:go\.mod|Dockerfile[\w.-]*)$/.test(f) && /\bdocker\/docker\s|\bdocker(?:-ce)?-cli\b|--from=docker\b/.test(graph.read(f)));
   let noted = false;
   for (const s of services(graph)) {
     const build = get(s.body, 'build');
-    if (practice(s.file) || /(?:^|[-_])(?:tests?|e2e|integration|dev)(?:$|[-_])/i.test(s.name) || !(build || built.has(short(s.image))) || TOOL.test(`${s.name} ${s.image} ${build?.text ?? str(build, 'context')}`) || words(get(s.body, 'profiles')).some(isPractice)) continue;
+    const own = !!build || built.has(short(s.image));
+    if (practice(s.file) || /(?:^|[-_])(?:tests?|e2e|integration|dev)(?:$|[-_])/i.test(s.name) || !(own || onServer(graph, s.file)) || TOOL.test(`${s.name} ${s.image} ${build?.text ?? str(build, 'context')}`) || words(get(s.body, 'profiles')).some(isPractice)) continue;
     const paths = items(s.body, 'volumes').map((v) => (v.map ? { line: (get(v, 'source') ?? v).line, text: `${str(v, 'source')}:${isTrue(v, 'read_only') ? ':ro' : ''}` } : v));
-    const d = worst(same, [s.body], paths, s.body);
-    if (d?.rank === 1 && manages) {
+    // What somebody else's program needs a folder for, only its maker knows. Full rights on a server are too much for any.
+    const d = worst(same, [s.body], paths, s.body, own ? ALL : [RIGHTS]);
+    if (d && !own) put(s.file, s.name, { ...d, severity: 'medium' });
+    else if (d?.rank === SOCKET && manages) {
       if (!noted) put(s.file, s.name, { ...d, severity: 'low' });
       noted = true;
     } else put(s.file, s.name, d);
   }
-  for (const m of manifests(graph)) if (/^(?:Deployment|StatefulSet|ReplicaSet|Rollout|Job|CronJob|Pod)$/.test(m.kind) && !practice(m.file) && !vendored(graph, m.file)) put(m.file, m.name, worstInPod(m.body, `${m.name} ${m.namespace}`, same));
+  for (const m of manifests(graph)) if (/^(?:Deployment|StatefulSet|DaemonSet|ReplicaSet|Rollout|Job|CronJob|Pod)$/.test(m.kind) && !practice(m.file) && !vendored(graph, m.file)) put(m.file, m.name, worstInPod(m.body, `${m.name} ${m.namespace}`, same, m.kind === 'DaemonSet' ? ours : undefined));
   for (const r of resources(graph)) {
-    if (!r.data && !practice(r.file) && /(?:kubernetes|apps(?:v\d)?|batch(?:v\d)?|core(?:v\d)?)(?:deployment|statefulset|job|cronjob|pod)(?:v\d)?$|ecstaskdefinition$/.test(r.id)) put(r.file, r.name, worstInPod(r.body, r.name, (n) => known(graph, r, n)));
+    if (!r.data && !practice(r.file) && /(?:kubernetes|apps(?:v\d)?|batch(?:v\d)?|core(?:v\d)?)(?:deployment|statefulset|daemonset|job|cronjob|pod)(?:v\d)?$|ecstaskdefinition$/.test(r.id)) put(r.file, r.name, worstInPod(r.body, r.name, (n) => known(graph, r, n), /daemonset/.test(r.id) ? ours : undefined));
   }
   const daemon: Array<{ file: string; line: number; text: string }> = [];
   for (const file of graph.files.keys()) {

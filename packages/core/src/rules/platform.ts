@@ -4,7 +4,7 @@ import { insideParens, lineAt, maskComments, splitArgs } from '../code.js';
 import type { ProjectGraph } from '../graph.js';
 import type { Finding, Severity } from '../types.js';
 import { isBundle, isTestFile } from '../util.js';
-import { cloudFiles } from './cloudstorage.js';
+import { cloudFiles, openPolicies } from './cloudstorage.js';
 import { finding, type Rule } from './rule.js';
 import { tableColumns } from './sql.js';
 
@@ -166,13 +166,13 @@ export const firebaseOpen: Rule = {
 // ---------------------------------------------------------------------------
 
 /** Names of buckets whose files are clearly not meant for everyone. */
-export const PRIVATE_FILES = /progress|before.?after|diary|journal|x-?rays?\b|\bscans?\b|\bproofs?\b|referral|recording|document|invoice|receipt|contract|passport|licen[cs]e|identity|\bids?\b|kyc|verification|medical|health|patient|prescription|resume|\bcvs?\b|private|confidential|payslip|salary|tax|statement|message|attachment|backup|export|report|signature|selfie/i;
+export const PRIVATE_FILES = /progress|before.?after|diary|journal|x-?rays?\b|\bscans?\b|\bproofs?\b|referral|recording|document|invoice|receipt|contract|passport|licen[cs]e|identity|\bids?\b|kyc|verification|medical|health|patient|prescription|resume|\bcvs?\b|private|confidential|payslip|salary|tax|statement|message|attachment|backup|export|report|signature|selfie|incident|accident|injur|homework|coursework|submission|insurance|payroll|\bclaims?\b|evidence|complaint|ultrasound/i;
 
 /** Files that are made to be shown. */
 export const SHOWN = /avatar|public|showcase|gallery|post|cover|banner|logo|thumb|product|listing|media|feed|asset|brand|blog/i;
 
 export const words = (s: string) => s.replace(/\.(?:id|arn|bucket)\b/gi, ' ').replace(/([a-z\d])([A-Z])/g, '$1 $2').replace(/[-_/.:]/g, ' ');
-const PRIVATE_FIX = 'Keep the bucket private with “Block public access” on, and hand out links that expire (`generate_presigned_url`, `getSignedUrl`) after checking who is asking.';
+export const PRIVATE_FIX = 'Keep the bucket private with “Block public access” on, and hand out links that expire (`generate_presigned_url`, `getSignedUrl`) after checking who is asking.';
 
 /** Statements of a bucket policy that let everyone read, in code, JSON, YAML or Terraform, with what they are about. */
 function* openStatements(text: string): Generator<{ at: number; about: string }> {
@@ -296,7 +296,7 @@ export const publicBucket: Rule = {
       const add = (at: number) => out.push(finding(this, rel, lineAt(text, at), 'Private files are made public here, so anyone who gets or guesses an address can open them without signing in.', PRIVATE_FIX));
       for (const s of openStatements(text)) if (PRIVATE_FILES.test(s.about) && !SHOWN.test(s.about)) add(s.at);
       if (infra) {
-        for (const m of text.matchAll(/^\s*AccessControl:\s*["']?PublicRead|^\s*acl\s*=\s*"public-read/gm)) {
+        for (const m of text.matchAll(/^[ \t]*AccessControl:\s*["']?PublicRead|^[ \t]*acl\s*=\s*"public-read/gm)) {
           const above = text.slice(0, m.index);
           const holder = [...above.matchAll(/^ {2}(\w+):\s*$|\bresource\s+"\w+"\s+"([\w-]+)"/gm)].at(-1);
           const about = words(`${holder?.[1] ?? holder?.[2] ?? ''} ${/(?:BucketName:|bucket\s*=)\s*([^\n]+)/.exec(text.slice(holder?.index ?? m.index, m.index + 400))?.[1] ?? ''}`);
@@ -323,7 +323,7 @@ export const publicBucket: Rule = {
           out.push(finding(this, rel, lineAt(text, m.index), `The bucket "${bucket}" is created public, so anyone who gets or guesses a link can open its files without signing in.`, 'Create it with `public: false` and hand out short-lived links with `createSignedUrl(path, 60)`.'));
       }
     }
-    out.push(...cloudFiles(this, graph));
+    out.push(...openPolicies(this, graph, out), ...cloudFiles(this, graph));
     return out;
   },
 };

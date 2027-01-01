@@ -162,6 +162,17 @@ function opensWhenEqual(u: Unit, c: Compared): { opens: boolean; cond: string; b
   return says && c.equal ? { opens: true, cond, body: '' } : undefined;
 }
 
+/** `pickup.code`, `row["otp"]`, `stored.rows[0].code`: something that was saved, and not a field of the request. */
+const STORED_CODE = /^(?!(?:req|request|body|payload|input|form|data|params|query|event|ctx|c)\b)([A-Za-z_$][\w$]*)(?:\s*[!?]*\.\s*\w+|\[\s*\d+\s*\])*?\s*(?:[!?]*\.\s*|\[\s*['"])\w*(?:code|otp|pin)(?:['"]\s*\])?$/i;
+/** Codes that say what something is, and keep nothing closed. */
+const CODE_OF_A_THING = /coupon|promo|discount|voucher|gift|invite|referral|country|region|locale|language|currency|postal|zip|bar_?code|err|status|exit|response|result|product|\bitem|sku|\bplan\b|\btax|\bbank|branch|airport|station|course|department/i;
+
+/** Is the answer also compared with a code that was made for this person? Then the fixed one beside it opens the same door. */
+function besideStored(u: Unit, all: Compared[], c: Compared, where: string): boolean {
+  if (!/^(?:\w+_)?code$|otp|pin$/i.test(c.given.split(/[^\w$]+/).filter(Boolean).at(-1) ?? '') || !/\b40[13]\b|unauthori[sz]ed|forbidden|expir|attempt/i.test(u.text)) return false;
+  return !CODE_OF_A_THING.test(where) && all.some((o) => o.given === c.given && o.other.text !== c.given && o.other.text.length < 200 && STORED_CODE.test(o.other.text) && !CODE_OF_A_THING.test(o.other.text));
+}
+
 /** A switch the code does not show the position of: then nobody can say whether this is on. */
 export const SWITCH = /\b(?:is|allow|enable|use|accept)_?(?:test|demo|mock|debug|bypass|review|fake|static|fixed)\w*|\b(?:bypass|mock|debug|test)_?(?:mode|otp|login|enabled)\b|\bprocess\.env\.\w*(?:BYPASS|TEST|DEMO|MOCK|DEBUG|ENABLE|ALLOW)\w*|\b(?:flags?|features?)\./i;
 
@@ -169,7 +180,8 @@ export function* fixedAnswers(graph: ProjectGraph, u: Unit): Generator<{ k: Know
   const where = `${u.owner ?? ''} ${u.name ?? ''} ${u.route?.path ?? ''} ${u.file}`;
   // class MockOtpProvider, function isCommonPassword
   if (PRETEND.test(u.owner ?? '') || REFUSED_LIST.test(u.name ?? '')) return;
-  for (const c of comparisons(graph, u)) {
+  const all = [...comparisons(graph, u)];
+  for (const c of all) {
     const field = ASKED_ON_PAGE.test(c.given) && /\btype\s*=\s*["']password["']/.test(c.given) ? 'password' : askedFor(graph, u, c.given);
     // users.find((u) => u.email === email && u.password === password), with the users written in the code
     const listed = PASSWORD.test(field) && (userList(graph, u, c) ?? userTable(graph, u, c));
@@ -180,12 +192,13 @@ export function* fixedAnswers(graph: ProjectGraph, u: Unit): Generator<{ k: Know
     // /admin/export?key=…, answered with 401 or 403 when it is another one
     const adminKey = /^(?:key|secret|token|pass_?key)$/i.test(field) && !c.equal && !c.list && IS_ADMIN.test(where) && !/webhook|hub\./i.test(`${where} ${u.text}`) && /\b40[13]\b|unauthori[sz]ed|forbidden/i.test(opensWhenEqual(u, c)?.body.slice(0, 400) ?? '');
     const secret = PASSWORD.test(field) || ACCESS_KEY.test(field) || adminKey;
-    const code = CODE.test(field) || (/^(?:code|token)$/i.test(field) && ABOUT_SIGN_IN.test(`${where} ${u.text}`) && !/coupon|promo|discount|invite|referral|voucher|gift|country|postal|zip/i.test(where));
+    const beside = besideStored(u, all, c, where);
+    const code = CODE.test(field) || beside || (/^(?:code|token)$/i.test(field) && ABOUT_SIGN_IN.test(`${where} ${u.text}`) && !/coupon|promo|discount|invite|referral|voucher|gift|country|postal|zip/i.test(where));
     const named = /PASS|ADMIN|MASTER|(?:API|ACCESS|AUTH|SERVICE|INTERNAL)_?(?:KEY|TOKEN|SECRET)/i;
     if (!secret && !code && !named.test(c.other.text)) continue;
     if (!fromVisitor(graph, u, c.given)) continue;
     // `code` alone can be the code of an error or of a closed connection.
-    if (/^(?:code|token)$/i.test(field) && !adminKey && !flowOf(graph).exposure(u, c.given) && !/code|otp|2fa|mfa|verif|log_?in|sign_?in/i.test(`${u.name ?? ''} ${u.route?.path ?? ''}`)) continue;
+    if (/^(?:code|token)$/i.test(field) && !adminKey && !beside && !flowOf(graph).exposure(u, c.given) && !/code|otp|2fa|mfa|verif|log_?in|sign_?in/i.test(`${u.name ?? ''} ${u.route?.path ?? ''}`)) continue;
     const k = /^\d{4,8}$/.test(c.other.text) ? { value: c.other.text, file: c.other.file, line: c.other.line, names: [] } : known(graph, c.other);
     if (!k || NOTHING.test(k.value)) continue;
     const digits = /^\d{4,8}$/.test(k.value);

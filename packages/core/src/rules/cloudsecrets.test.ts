@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { afterAll, describe, expect, it } from 'vitest';
 import { ProjectGraph } from '../graph.js';
 import { indexProject } from '../indexer.js';
-import { cleanupProjects, FAKE_AWS_KEY, FAKE_DB_URL, makeProject } from '../test-helpers.js';
+import { cleanupProjects, FAKE_AWS_KEY, FAKE_DB_URL, makeProject, workDone } from '../test-helpers.js';
 import type { Finding } from '../types.js';
 import { cloudSecrets } from './cloudsecrets.js';
 import { hardcodedSecret, scanTextForSecrets } from './secrets.js';
@@ -26,6 +26,8 @@ const BUS = bytes(32).toString('base64');
 const SIG = encodeURIComponent(bytes(32, 'sig').toString('base64'));
 const PW = ['Xk9v', 'Q2mL', 'pR7t'].join('!');
 const TOKEN = bytes(24, 'token').toString('hex');
+/** What people make up when they need a key. */
+const PHRASE = ['Copper', 'Window', 'Maple', '4821'].join('-');
 const b64 = (s: string | Buffer) => Buffer.from(s).toString('base64');
 
 const account = (key: string) => `DefaultEndpointsProtocol=https;AccountName=shop;${'Account' + 'Key'}=${key};EndpointSuffix=core.windows.net`;
@@ -225,6 +227,40 @@ describe('passwords in files that describe servers', () => {
   });
 });
 
+describe('keys that somebody made up', () => {
+  it('finds them in the settings of a service', async () => {
+    const cases: Array<[string, string, number]> = [
+      ['app.bicep', `resource a 'Microsoft.App/containerApps@2024-03-01' = {\n  name: 'api'\n  properties: {\n    template: { containers: [ { env: [\n      { name: 'PORT', value: '8080' }\n      { name: 'LINK_SIGNING_KEY', value: '${PHRASE}' }\n    ] } ] }\n  }\n}\n`, 6],
+      ['secrets.bicep', `resource a 'Microsoft.App/containerApps@2024-03-01' = {\n  name: 'api'\n  properties: {\n    configuration: {\n      secrets: [\n        { name: 'link-signing-key', value: '${PHRASE}' }\n      ]\n    }\n  }\n}\n`, 6],
+      ['run.tf', `resource "google_cloud_run_v2_service" "a" {\n  template {\n    containers {\n      env {\n        name  = "SCANNER_KEY"\n        value = "${PHRASE}"\n      }\n    }\n  }\n}\n`, 6],
+      ['azuredeploy.json', `{ "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",\n  "resources": [ { "type": "Microsoft.Web/sites", "name": "x", "properties": { "siteConfig": { "appSettings": [\n    { "name": "WEBHOOK_TOKEN", "value": "${PHRASE}" } ] } } } ] }\n`, 3],
+      ['fly.toml', `app = "x"\n[env]\n  PRINTER_KEY = "${PHRASE}"\n`, 3],
+    ];
+    for (const [file, text, line] of cases) expect([file, await at({ [file]: text })]).toEqual([file, [`${file}:${line} high`]]);
+  });
+
+  it('leaves out names, versions and keys that open nothing', async () => {
+    await quiet({
+      'fly.toml': `app = "x"\n[env]\n  CACHE_KEY = "${PHRASE}"\n  SORT_KEY = "${PHRASE}"\n  VITE_MAP_KEY = "${PHRASE}"\n  ROOM = "${PHRASE}"\n  SIGNING_KEY = "Shop-Prod-Signing-001"\n  LINK_KEY = "Spring-Garden-2024"\n  DOOR_KEY = "copper-window-maple-4821"\n`,
+      'app.bicep': "resource a 'x@1' = {\n  properties: {\n    settings: [\n      { name: 'LINK_SIGNING_KEY', value: '@Microsoft.KeyVault(SecretUri=https://v.vault.azure.net/secrets/link)' }\n      { name: 'DOOR_KEY', value: doorKey }\n    ]\n  }\n}\n",
+    });
+  });
+
+  it('reads the files that start programs on a server', async () => {
+    const pm2 = (env: string, name = 'env') => `module.exports = {\n  apps: [\n    {\n      name: 'api',\n      script: 'server.js',\n      ${name}: {\n        PORT: 3000,\n        ${env},\n      },\n    },\n  ],\n};\n`;
+    expect(await at({ 'ecosystem.config.js': pm2(`SCANNER_KEY: '${PHRASE}'`) })).toEqual(['ecosystem.config.js:8 high']);
+    expect(await at({ 'deploy/pm2.config.cjs': pm2(`DB_PASS: '${PW}'`, 'env_production') })).toEqual(['deploy/pm2.config.cjs:8 high']);
+    expect(await at({ 'ecosystem.json': `{ "apps": [ { "name": "api",\n  "env": { "SMTP_PASSWORD": "${PW}" } } ] }\n` })).toEqual(['ecosystem.json:2 high']);
+    expect(await at({ 'sst.config.ts': `export default {\n  async run() {\n    new sst.aws.Function('Api', {\n      handler: 'src/api.handler',\n      environment: {\n        DB_PASS: '${PW}',\n      },\n    });\n  },\n};\n` })).toEqual(['sst.config.ts:6 high']);
+    expect(await at({ 'infra/stack.py': `from aws_cdk import aws_lambda as lam\nlam.Function(self, "Api",\n    environment={\n        "DB_PASS": "${PW}",\n    },\n)\n` })).toEqual(['infra/stack.py:4 high']);
+    await quiet({ 'ecosystem.config.js': pm2(`SCANNER_KEY: process.env.SCANNER_KEY, // '${PHRASE}'\n        PUBLIC_KEY: '${PHRASE}'`) });
+    await quiet({ 'ecosystem.config.js': pm2(`DB_PASS: '${PW}'`, 'env_development') });
+    await quiet({ 'ecosystem.config.js': pm2(`NODE_ENV: 'development', DB_PASS: '${PW}'`) });
+    // Other code has its own rules.
+    await quiet({ 'src/options.ts': `export const options = { env: { SCANNER_KEY: '${PHRASE}' } };\n` });
+  });
+});
+
 describe('links that are made without a real end', () => {
   it('finds write rights for years', async () => {
     expect(
@@ -254,10 +290,11 @@ it('leaves to hardcoded-secret what it finds itself, and reads big files quickly
   expect(scanTextForSecrets(line)).toHaveLength(1);
   await quiet({ 'main.tf': `resource "x" "y" {\n${line}\n}\n` });
   const big = 'var a="key:Password=Server=sig=AccountKey,";'.repeat(20_000);
-  const root = makeProject({ 'public/app.js': big, 'data.json': `{"a":"${'passwordServer=x;'.repeat(40_000)}"}`, 'blob.txt': `${'a'.repeat(400_000)}==sig=${'sig='.repeat(100_000)}` });
+  const blank = '\n'.repeat(60_000);
+  const root = makeProject({ 'api/blank.py': `token = 1\n${blank}x = 1\n`, 'k8s/blank.yaml': `token: 1\n${blank}x: 1\n`, 'public/app.js': big, 'data.json': `{"a":"${'passwordServer=x;'.repeat(40_000)}"}`, 'blob.txt': `${'a'.repeat(400_000)}==sig=${'sig='.repeat(100_000)}` });
   await indexProject(root);
   const graph = ProjectGraph.load(root);
-  const start = performance.now();
+  const start = workDone();
   expect(cloudSecrets(hardcodedSecret, graph)).toEqual([]);
-  expect(performance.now() - start).toBeLessThan(2_000);
+  expect(workDone() - start).toBeLessThan(2_000);
 });

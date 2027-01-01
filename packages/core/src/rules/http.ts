@@ -1,11 +1,14 @@
 // Web-surface rules: open-redirect, cors-wildcard, debug-route, no-rate-limit.
-import { firstArg, insideParens, lineAt, maskComments } from '../code.js';
+import { firstArg, insideParens, lineAt, maskComments, splitArgs } from '../code.js';
 import type { ProjectGraph } from '../graph.js';
 import type { FileRecord, Finding } from '../types.js';
 import { isTestFile } from '../util.js';
 import { checkRoutes, findNextMiddleware, helperMatches, middlewareCovers } from './auth.js';
+import { patternsFor } from './limits.js';
+import { redirectLimit } from './patterns.js';
 import { reaches } from './reach.js';
 import { finding, type Rule } from './rule.js';
+import { flowOf, type Flow, type Unit } from './taint.js';
 
 const CODE = new Set(['ts', 'tsx', 'js', 'py']);
 
@@ -46,17 +49,47 @@ const OWN_ADDRESS = /^(origin|protocol|host|hostname|pathname|basePath|locale)$/
 /** `PAGES[req.query.next]` or `PAGES.get(next)`: the request only picks from a fixed list. */
 const LOOKUP = /(?<![.\w$])(?!(?:searchParams|query|params|formData|form|args|values|headers|cookies)\b)[A-Za-z_$][\w$]*\s*(?:\.\s*get\s*\(|\[)\s*(?:req|request|ctx|c)\b[^)\]]*[)\]]/g;
 
+type Status = 'yes' | 'prefix-only' | 'no';
+
 /** Checks that keep a redirect on this site. */
-function validated(body: string, name: string): 'yes' | 'prefix-only' | 'no' {
+function validated(flow: Flow, code: Pick<Unit, 'file' | 'lang' | 'text'>, name: string): Status {
+  const body = code.text;
   const v = escape(name);
   if (/\b(isSafe\w*|safe_?\w*(?:url|redirect|path|next)\w*|sanitize\w*|validate_?(?:redirect|url|next|return)\w*|is_safe_url|url_has_allowed_host_and_scheme|isRelative\w*|isInternal\w*|getSafe\w*|toSafe\w*|ALLOWED_\w+|allowed_?\w+)\b/i.test(body)) return 'yes';
   if (new RegExp(`\\.(?:includes|has|indexOf)\\(\\s*${v}\\b|\\b${v}\\s+(?:not\\s+)?in\\s+\\w|\\bnew URL\\([^)]*\\b${v}\\b[^)]*\\)\\s*\\.\\s*(?:pathname|origin|host)|\\.(?:origin|host|hostname|netloc)\\s*(?:!==?|===?|!=)`).test(body)) return 'yes';
   // is_same_site(next), checkRedirect(next); or parsed first and then compared by host
   if (new RegExp(`\\b(?:is|check|valid|validate|ensure|assert|verify)_?[A-Za-z]\\w*\\(\\s*${v}\\b`).test(body)) return 'yes';
-  if (new RegExp(`\\burl(?:split|parse)\\(\\s*${v}\\b`).test(body) && /\.(?:netloc|hostname)\b[^\n]*(?:[!=]=|\bin\b)/.test(body)) return 'yes';
+  if (new RegExp(`\\burl(?:split|parse)\\(\\s*${v}\\b`).test(body) && /\.(?:netloc|hostname)\b[^\n]*(?:[!=]=|\bin\b)|\bif\b[^\n]*\.netloc\b/.test(body)) return 'yes';
+  // A pattern that was not found is not held against the code.
+  const patterns = patternsFor(flow, code, name).map((p) => (p.source === undefined ? 'stays' : redirectLimit(p.source, p.whole)));
+  if (patterns.includes('stays')) return 'yes';
   const starts = new RegExp(`\\b${v}\\s*\\??\\.\\s*(?:startsWith|startswith)\\(\\s*['"]/['"]|\\^\\\\?/`).test(body);
   if (!starts) return 'no';
-  return /['"]\/\/['"]|\(\?!\[?\\?\/|\[\^\\?\/|['"]\/\\\\|['"]:\/\/['"]/.test(body) ? 'yes' : 'prefix-only';
+  return patterns.includes('denies') || /['"]\/\/['"]|\(\?!\[?\\?\/|\[\^\\?\/|['"]\/\\\\|['"]:\/\/['"]/.test(body) ? 'yes' : 'prefix-only';
+}
+
+const OUT_OF_REQUEST = /\}\s*=\s*(?:await\s+)?(?:(?:ctx|context|c|props|event)\.)?(?:req|request|searchParams|query|body|params)\b/g;
+
+/** What stands in the braces of `const { next, tab } = req.query`. Read backwards from the request, so that a long line stays cheap. */
+function takenOut(body: string): string {
+  return [...body.matchAll(OUT_OF_REQUEST)]
+    .map((m) => {
+      const before = body.slice(Math.max(0, m.index - 2000), m.index);
+      return before.slice(before.lastIndexOf('{') + 1);
+    })
+    .join(',');
+}
+
+/** `redirect(placeAfter(next))`: then the helper does the checking, or does not. Undefined when there is no helper. */
+function checkedByHelper(flow: Flow, file: string, expr: string, holds: (arg: string) => boolean): Status | undefined {
+  for (const m of expr.matchAll(/(?<![\w$.])((?:[\w$]+\.)*)([\w$]+)\s*\(/g)) {
+    const helper = flow.resolve(file, m[2]!, m[1]!.slice(0, -1));
+    const param = helper?.params[splitArgs(insideParens(expr, m.index + m[0].length - 1)).findIndex(holds)]?.names[0]?.name;
+    if (!helper || !param) continue;
+    const status = validated(flow, helper, param);
+    return status === 'no' && !flow.handsBack(helper, false) ? 'yes' : status;
+  }
+  return undefined;
 }
 
 export const openRedirect: Rule = {
@@ -67,6 +100,7 @@ export const openRedirect: Rule = {
   description: 'Redirecting to a URL from the query string or body lets attackers send your users to a phishing page through a link to your site.',
   run({ graph }) {
     const out: Finding[] = [];
+    const flow = flowOf(graph);
     for (const { rel, f, text } of sources(graph, /redirect|location/i)) {
       const py = f.lang === 'py';
       for (const m of text.matchAll(py ? PY_SINK : JS_SINK)) {
@@ -78,27 +112,31 @@ export const openRedirect: Rule = {
         arg = arg.replace(LOOKUP, 'fixedList');
         const line = lineAt(text, m.index);
         const { text: body, signature } = enclosing(f, text, line);
+        const code = { file: rel, lang: py ? ('py' as const) : ('js' as const), text: body };
 
         // Only the part that decides the host matters: `/orders/${id}` stays on this site.
         if (/^\s*[`'"]\/(?!\/)/.test(arg) || /^\s*new\s+URL\(\s*[`'"]\/(?!\/)/.test(arg) || /^\s*f["']\/(?!\/)/.test(arg)) continue;
         const source = py ? PY_REQUEST_VALUE : JS_REQUEST_VALUE;
         let via: string | undefined;
-        let status: ReturnType<typeof validated> = 'no';
+        let status: Status = 'no';
         if (source.test(arg)) {
           via = arg.trim().replace(/\s+/g, ' ').slice(0, 60);
-          status = validated(body, arg.trim());
+          status = checkedByHelper(flow, rel, arg, (a) => source.test(a)) ?? validated(flow, code, arg.trim());
         } else {
+          const taken = py ? '' : takenOut(body);
           for (const [name] of arg.replace(/(["'])(?:\\.|(?!\1).)*\1/g, '').matchAll(/(?<![.\w$])[A-Za-z_$][\w$]*/g)) {
             if (OWN_ADDRESS.test(name)) continue;
             const n = escape(name);
             const assigned = new RegExp(`(?:\\b(?:const|let|var)\\s+)?(?<![.\\w$])${n}\\s*(?::[^=;\\n]+)?=(?!=|>)\\s*([^;\\n]*(?:\\n\\s*[.?|][^;\\n]*)*)`, 'g');
-            const fromRequest = [...body.matchAll(assigned)].some((a) => source.test(a[1]!));
-            const destructured = !py && new RegExp(`\\{[^}]*\\b${n}\\b[^}]*\\}\\s*=\\s*(?:await\\s+)?(?:(?:ctx|context|c|props|event)\\.)?(?:req|request|searchParams|query|body|params)\\b[\\w.()]*`).test(body);
+            const from = [...body.matchAll(assigned)].map((a) => a[1]!).filter((a) => source.test(a));
+            const fromRequest = from.length > 0;
+            const destructured = new RegExp(`\\b${n}\\b`).test(taken);
             // FastAPI: a query parameter called next, url, redirect_to…
             const param = py && REDIRECT_NAME.test(name) && f.facts.routes.some((r) => r.line <= line && r.endLine >= line && new RegExp(`\\b${n}\\s*:`).test(r.guards[0] ?? signature));
             if (!fromRequest && !destructured && !param) continue;
             via = name;
-            status = validated(body, name);
+            status = validated(flow, code, name);
+            if (status === 'no') status = from.map((a) => checkedByHelper(flow, rel, a, (x) => source.test(x))).find((s) => s) ?? checkedByHelper(flow, rel, arg, (x) => x.trim() === name) ?? 'no';
             break;
           }
         }
@@ -280,12 +318,20 @@ export function limits(graph: ProjectGraph, rel: string, body: string): boolean 
 
 const LIMIT_MAKER = /=\s*(?:[\w$]+\.)*(?:\w*(?:limit|quota|throttl|burst)\w*|per_?(?:user|ip|account|client|minute|hour|day)\w*)\s*\([^\n]*\d/i;
 
-/** Is this middleware a limit, by its name or by how it was made: `const chatBurst = perUser('chat', 20, 10 * 60 * 1000)`? */
+/**
+ * Is this middleware a limit, by its name or by how it was made: `const chatBurst = perUser('chat', 20, 10 * 60 * 1000)`?
+ * It can come from another file, and be made by a helper there: `export const signInLimit = limit(15, 10)`.
+ */
 export function limitGuard(graph: ProjectGraph, rel: string, guard: string): boolean {
   if (LIMITER.test(guard)) return true;
   const name = /^[\w$]+$/.exec(guard.trim())?.[0];
   const made = name && new RegExp(`(?:^|\\s)(?:const|let|var)\\s+${escape(name)}\\s*=[^\\n]+`).exec(graph.read(rel))?.[0];
-  return !!made && LIMIT_MAKER.test(made);
+  if (made && LIMIT_MAKER.test(made)) return true;
+  const value = name && flowOf(graph).constant(rel, name);
+  if (!value) return false;
+  const from = graph.files.get(rel)!.facts.imports.find((i) => i.names.includes(name!));
+  const file = (from && graph.resolve(rel, from).target) ?? rel;
+  return LIMITER.test(value) || reaches(graph, graph.files.has(file) ? file : rel, value, limitsInside);
 }
 
 export const noRateLimit: Rule = {

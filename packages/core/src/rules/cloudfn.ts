@@ -8,11 +8,13 @@ import { runs, flag, isPractice, type Resource, resources } from '../infra.js';
 import { get, isTrue, items, type Node, readJson, readObject, readYaml, str, walk } from '../parse/config.js';
 import type { Finding } from '../types.js';
 import { isTestFile } from '../util.js';
-import { checkRoutes, COSTLY, EXPORT_PATH, CAPABILITY, helperMatches, JS_AUTH_SIGNAL, JS_DB_READ, JS_DB_WRITE, PERSON_TABLE, PERSONAL, PY_AUTH_SIGNAL, PY_DB_READ, PY_DB_WRITE, WEBHOOK_VERIFY } from './auth.js';
+import { asksCaller, checkRoutes, helperMatches, JS_AUTH_SIGNAL, PY_AUTH_SIGNAL, WEBHOOK_VERIFY } from './auth.js';
+import { provesSender } from './gates.js';
+import { aboutPeople, changesData, changesThroughHelper, COSTLY, EXPORT_PATH, handsOutPeople, provesItself, readsData, words } from './handlerdata.js';
 import { reaches } from './reach.js';
 import { finding, type Rule } from './rule.js';
 import { flowOf, type Unit } from './taint.js';
-import { CHECKS_CALLER, unknownGuard } from './weakcheck.js';
+import { unknownGuard } from './weakcheck.js';
 
 interface Entry {
   file: string;
@@ -28,12 +30,10 @@ interface Entry {
 
 const CODE = ['.ts', '.js', '.mjs', '.cjs', '.mts', '.py', '.tsx', '.jsx'];
 
-/** Names of things that have to work without signing in, and of senders that sign their requests instead. */
-const MEANT_TO_BE_OPEN = /contact|subscri|newsletter|wait.?list|log.?in|sign.?(?:in|up)|regist|health|ping|status|hook|callback|oauth|auth|feedback|verify|reset|forgot|public|track|analytic|sitemap|rss|og.?image|inbound|cron|schedul|trigger|queue|stream|authoriz/i;
-/** Writes and reads through the SDKs of AWS, Azure and Google, which the patterns for ordinary databases do not know. */
-const CLOUD_WRITE = /\b(?:Put|Update|Delete|BatchWrite|TransactWrite)(?:Item|Items|Object|Objects)?Command\s*\(|\.(?:put_item|update_item|delete_item|batch_writer|put_object|upsert_item|create_item|replace_item|delete_object)\s*\(|\.(?:putItem|updateItem|deleteItem|batchWrite|put|upsert|upload)\s*\(\s*\{|\.items\s*\.\s*(?:create|upsert)\s*\(|\.item\([^()]*\)\s*\.\s*(?:delete|replace|patch)\s*\(|\.doc\([^()]*\)\s*\.\s*(?:set|update|delete)\s*\(/;
-const CLOUD_READ = /\b(?:Scan|Query|GetItem|Get|BatchGet|ExecuteStatement)(?:Item)?Command\s*\(|\.(?:scan|get_item|query|query_items|read_all_items)\s*\(|\.(?:getItem|readAll|fetchAll)\s*\(|\.collection\([^()]*\)[\s\S]{0,60}\.(?:get|find)\s*\(/;
-const PEOPLE = /(?:TableName\s*:\s*|Table\(\s*|container\(\s*|collection\(\s*)[`'"][\w-]*(?:users?|customers?|patients?|employees?|members?|contacts?|orders|payments|invoices)\b/i;
+/** Names of things that have to work without signing in, and of senders that sign their requests instead. Whole words: `contacts` is a list of people, and `shipping` is not a `ping`. */
+const MEANT_TO_BE_OPEN = / (?:contact|(?:un)?subscribe|subscription|newsletter|wait ?list|log ?(?:in|out)|sign ?(?:in|up|out)|register|registration|(?:web)?hooks?|callback|oauth|auth|authoriz(?:e|er|ation)|feedback|verify|verification|reset|forgot|public|track|tracking|analytics?|sitemap|rss|og|inbound|cron|schedul(?:e|ed|er)|trigger|queue|stream) /;
+/** These tell everyone how things are. Changing that is something else. */
+const TELLS = / (?:health|healthz|healthcheck|ping|status|version|ready|live) /;
 /** The platform tells the function who is calling, or the function compares a secret of its own. */
 const KNOWS_CALLER =
   /requestContext\s*(?:\??\.|\[)[^\n]{0,30}(?:authorizer|identity)|['"]authorizer['"]|clientContext|x-ms-client-principal|\bclaims\b|timingSafeEqual|compare_digest|(?:[!=]==?|!=|==)\s*(?:`Bearer \$\{)?\s*(?:process\.env|env|Deno\.env|os\.environ)\b[^\n]*(?:SECRET|TOKEN|KEY|PASS)|(?:process\.env|env|os\.environ)[\w.[\]'"(]*(?:SECRET|TOKEN|KEY|PASS)\w*['"\])]*\s*(?:[!=]==?|!=|==)|\b(?:req|request|event|ctx|c)\.session\b|\bsession\s*\??\.\s*user\b|\b(?:cookie|jwt|bearer|token)\w*\s*(?:=|\.|\()|api.?key['"]?\s*\]/i;
@@ -154,7 +154,13 @@ function aws(graph: ProjectGraph): Entry[] {
   return out;
 }
 
-const globals = (graph: ProjectGraph, file: string): Node | undefined => get(readYaml(graph.read(file))[0], 'Globals');
+/** The last template read: asked once for every function in it. */
+let last: { text: string; globals: Node | undefined } | undefined;
+function globals(graph: ProjectGraph, file: string): Node | undefined {
+  const text = graph.read(file);
+  if (last?.text !== text) last = { text, globals: get(readYaml(text)[0], 'Globals') };
+  return last!.globals;
+}
 
 // ---------------------------------------------------------------------------
 // Azure and Google
@@ -219,17 +225,23 @@ function google(graph: ProjectGraph): Entry[] {
   const out: Entry[] = [];
   const open = new Map<string, string>();
   for (const c of runs(graph)) {
-    if (isPractice(c.file) || !/\bgcloud\b[^\n]*\b(?:functions|run)\s+deploy\b/.test(c.text) || flag(c.text, '--allow-unauthenticated') === undefined || /--ingress[= ]internal/.test(c.text)) continue;
+    if (isPractice(c.file) || !/\bgcloud\b/.test(c.text)) continue;
+    const allowed = /\b(?:functions|services)\s+add-(?:iam-policy|invoker-policy)-binding\s+([\w-]+)/.exec(c.text)?.[1];
+    if (allowed && flag(c.text, '--member') === 'allUsers') open.set(allowed, `${at(c.file, c.line)} lets everyone call it`);
+    if (!/\b(?:functions|run)\s+deploy\b/.test(c.text) || flag(c.text, '--allow-unauthenticated') === undefined || /--ingress[= ]internal/.test(c.text)) continue;
     const name = flag(c.text, '--entry-point') || flag(c.text, '--function') || /\bdeploy\s+([\w-]+)/.exec(c.text)?.[1];
     if (name) open.set(name, `${at(c.file, c.line)} deploys it with --allow-unauthenticated`);
   }
   const all = resources(graph).filter((r) => r.from === 'terraform' && !r.data && !isPractice(r.file));
-  const everyone = all.find((r) => /^google_(?:cloudfunctions2?_function|cloud_run(?:_v2)?_service)_iam_/.test(r.kind) && /\ballUsers\b/.test([str(r.body, 'member'), ...items(r.body, 'members').map((n) => n.text)].join()));
-  // One rule for everyone is only clear when there is one function.
   const made = all.filter((r) => /^google_cloudfunctions2?_function$/.test(r.kind));
-  if (everyone && made.length === 1) {
-    const name = str(made[0]!.body, 'entry_point') || str(made[0]!.body, 'build_config.0.entry_point');
-    if (name) open.set(name, `${at(everyone.file, everyone.line)} lets everyone call it`);
+  for (const r of all) {
+    if (!/^google_(?:cloudfunctions2?_function|cloud_run(?:_v2)?_service)_iam_/.test(r.kind) || !/\ballUsers\b/.test([str(r.body, 'member'), ...items(r.body, 'members').map((n) => n.text)].join())) continue;
+    // The rule names its function, by reference or by name. Without either it is only clear when there is one.
+    const target = ['service', 'cloud_function', 'name'].map((k) => str(r.body, k)).find(Boolean) ?? '';
+    const ref = /\bgoogle_(\w+)\.([\w-]+)/.exec(target);
+    const fn = made.find((f) => (ref ? f.kind === `google_${ref[1]}` && f.name === ref[2] : str(f.body, 'name') === target)) ?? (!ref && made.length === 1 ? made[0] : undefined);
+    const name = fn && (str(fn.body, 'entry_point') || str(fn.body, 'build_config.0.entry_point'));
+    if (name) open.set(name, `${at(r.file, r.line)} lets everyone call it`);
   }
   if (!open.size) return out;
   for (const file of graph.files.keys()) {
@@ -311,7 +323,8 @@ export function openFunctions(rule: Rule, graph: ProjectGraph): Finding[] {
   for (const e of [...aws(graph), ...azure(graph), ...google(graph), ...platforms(graph)]) {
     const f = graph.files.get(e.file);
     if (!f || isTestFile(e.file) || f.facts.routes.some((r) => !r.isMiddleware && !/^next/.test(r.framework))) continue;
-    if (MEANT_TO_BE_OPEN.test(`${e.label} ${path.posix.basename(e.file)} ${e.fn}`)) continue;
+    const name = ` ${words(`${e.label.replace(/^The function/, '')} ${path.posix.basename(e.file)} ${e.fn}`).join(' ')} `;
+    if (MEANT_TO_BE_OPEN.test(name)) continue;
     const { file, line, text } = bodyOf(graph, e);
     if (seen.has(`${file}:${line}`)) continue;
     seen.add(`${file}:${line}`);
@@ -320,12 +333,12 @@ export function openFunctions(rule: Rule, graph: ProjectGraph): Finding[] {
     // `export const handler = withAuth(run)`, `middy(run).use(jwtAuth())`: the check stands beside the function.
     const exported = flowOf(graph).linesOf(e.file).filter((l) => /\bexports?\b/.test(l) || /\.use\s*\(/.test(l)).join('\n');
     if (signal.test(text) || KNOWS_CALLER.test(text) || WEBHOOK_VERIFY.test(text) || /auth|jwt|guard|protect|secure|session|signature/i.test(exported)) continue;
-    if (helperMatches(graph, file, text, signal) || unknownGuard(graph, file, text) || reaches(graph, file, text, CHECKS_CALLER)) continue;
-    const writes = (py ? PY_DB_WRITE : JS_DB_WRITE).test(text) || CLOUD_WRITE.test(text);
-    const reads = (py ? PY_DB_READ : JS_DB_READ).test(text) || CLOUD_READ.test(text);
-    const personal = PERSONAL.test(text) || PERSON_TABLE.test(text) || PEOPLE.test(text) || EXPORT_PATH.test(e.label);
+    if (helperMatches(graph, file, text, signal) || unknownGuard(graph, file, text) || reaches(graph, file, text, asksCaller) || reaches(graph, file, text, provesSender, 3)) continue;
+    const writes = changesData(text, py) || changesThroughHelper(graph, file, text);
+    const reads = readsData(text, py);
+    if (!writes && TELLS.test(name)) continue;
     if (writes && !e.reads) out.push(finding(rule, file, line, `${e.label} changes data but never checks who is calling. Strangers can reach it: ${e.because}.`, `Check the session or token at the start of the function and return 401 if there is none${/authoriz|public address/.test(e.because) ? ', or let the gateway check it with an authorizer' : ''}. Limit every change to what belongs to that user.`));
-    else if (reads && personal && !CAPABILITY.test(text)) out.push(finding(rule, file, line, `${e.label} returns people's data to anyone who asks. Strangers can reach it: ${e.because}.`, 'Check who is calling first, return 401 if nobody is signed in, and return only the records that user may see.', 'high'));
+    else if ((reads && (aboutPeople(text) || EXPORT_PATH.test(e.label)) && !provesItself(text)) || handsOutPeople(graph, file, text, py)) out.push(finding(rule, file, line, `${e.label} returns people's data to anyone who asks. Strangers can reach it: ${e.because}.`, 'Check who is calling first, return 401 if nobody is signed in, and return only the records that user may see.', 'high'));
     else if (COSTLY.test(text) && !reads) out.push(finding(rule, file, line, `${e.label} sends messages or calls another service for anyone who asks (${e.because}). Confirm it is meant to be public.`, 'If it should be private, check the session or token at the start. If it is public on purpose, limit how often one visitor may call it, and suppress this finding with a reason.', 'medium'));
   }
   return [...out, ...openCrons(rule, graph)];

@@ -128,6 +128,70 @@ export function readExpr(text: string, from: number, lang: 'js' | 'py'): string 
   return text.slice(from, i);
 }
 
+const PY_STRING = /(?<!\w)([rRbBuUfF]{1,2})?("""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')/g;
+const blank = (s: string) => s.replace(/[^\n]/g, ' ');
+
+/** The same text, just as long, with the inside of every string blanked. Values in `${…}` and f"{…}" stay. */
+export function codeOnly(text: string, lang: 'js' | 'py'): string {
+  if (!/["'`]/.test(text)) return text;
+  if (lang === 'py')
+    return text.replace(PY_STRING, (m, prefix = '') => {
+      const quote = /^("""|'''|["'])/.exec(m.slice(prefix.length))![0];
+      const inside = m.slice(prefix.length + quote.length, -quote.length);
+      return prefix + quote + (/f/i.test(prefix) ? inside.split(/(\{[^{}]*\})/).map((part, i) => (i % 2 ? part : blank(part))).join('') : blank(inside)) + quote;
+    });
+  const n = text.length;
+  const out: string[] = [];
+  let copied = 0;
+  const hide = (from: number, to: number) => {
+    out.push(text.slice(copied, from), blank(text.slice(from, to)));
+    copied = to;
+  };
+  /** Brace depth at which each open `${` closes. */
+  const templates: number[] = [];
+  let depth = 0;
+  const template = (from: number): number => {
+    let j = from;
+    while (j < n && text[j] !== '`') {
+      if (text[j] === '$' && text[j + 1] === '{') {
+        hide(from, j);
+        templates.push(depth++);
+        return j + 2;
+      }
+      j += text[j] === '\\' ? 2 : 1;
+    }
+    hide(from, Math.min(j, n));
+    return j + 1;
+  };
+  let before = ''; // last character of code
+  let i = 0;
+  while (i < n) {
+    const c = text[i]!;
+    const was = before;
+    if (c > ' ') before = c;
+    if (c === '"' || (c === "'" && !(/[a-z]/i.test(text[i - 1] ?? '') && !/\b(?:return|case|typeof|in|of|else|default|from|import)$/.test(text.slice(Math.max(0, i - 8), i))))) {
+      let j = i + 1;
+      while (j < n && text[j] !== c && text[j] !== '\n') j += text[j] === '\\' ? 2 : 1;
+      hide(i + 1, Math.min(j, n));
+      i = j + 1;
+    } else if (c === '`') i = template(i + 1);
+    else if (c === '/' && (was === '' || /[(,=:[!&|?{};+\-*%<>~^]/.test(was) || /\b(?:return|typeof|case|in|of)\s*$/.test(text.slice(Math.max(0, i - 12), i)))) {
+      // A regular expression can have quotes in it, and they do not open a string.
+      const end = /^\/(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\[\n])+\//.exec(text.slice(i, i + 2000));
+      i += end ? end[0].length : 1;
+    } else {
+      if (c === '{') depth++;
+      else if (c === '}' && templates.at(-1) === --depth) {
+        templates.pop();
+        i = template(i + 1);
+        continue;
+      }
+      i++;
+    }
+  }
+  return out.join('') + text.slice(copied);
+}
+
 /** Strings become `_S_`; interpolated values stay visible: `/x/${id}` turns into `[id]`. */
 export function withoutStrings(expr: string, lang: 'js' | 'py'): string {
   let out = '';

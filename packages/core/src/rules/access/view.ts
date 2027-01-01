@@ -107,7 +107,7 @@ export function assigned(text: string, name: string, file: string): string {
   return m ? readExpr(text, m.index + m[0].length, langOf(file)) : '';
 }
 
-const written = (file: string, line: number, more: Partial<Statement>): Statement => ({ file, line, actionLine: line, allow: true, actions: [], resources: [], principals: [], conditions: [], repeated: [], trust: false, ...more });
+const written = (file: string, line: number, more: Partial<Statement>): Statement => ({ file, line, actionLine: line, principalLine: line, allow: true, actions: [], resources: [], principals: [], conditions: [], repeated: [], trust: false, ...more });
 
 /** `assumedBy: new iam.WebIdentityPrincipal(arn, { StringLike: { … } })` in CDK, as a statement. */
 function assumed(v: View, r: Resource): Statement[] {

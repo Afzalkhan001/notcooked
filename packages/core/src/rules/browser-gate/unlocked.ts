@@ -2,8 +2,7 @@
 import { closing, literals, readExpr } from '../expressions.js';
 import { esc, functionAround, opening, scopeEnd, snake, valueBefore } from './reading.js';
 import { Browser, MARKUP } from './browser.js';
-/** A line of text or an icon beside the field, not the thing that was locked. */
-const A_REMARK = /^(?:p|span|small|em|strong|b|i|li|label|svg|img)$|(?:Icon|Error|Warning|Warn|Alert|Hint|Message|Badge|Toast|Tooltip|Feedback|Text)$/;
+import { isRemark, setterShowsPart, showsPart } from './shown.js';
 
 /** Two halves of `right ? a : b`, when the rest of an expression holds that. */
 function choice(rest: string): [string, string] | undefined {
@@ -163,9 +162,9 @@ export function letsIn(b: Browser, file: string, code: string, depth = 0): boole
   const calm = code.replace(/[^;\n]*\b(?:\w*[eE]rr(?:or)?\w*|\w*[wW]arn\w*|\w*[hH]int\w*|toast)\b\s*[.(][^;\n]*/g, '').replace(/[^;\n]*\(\s*['"`][^'"`\n]*(?:change|reset|forgot|new|set)-?_?pass[^;\n]*/gi, '').replace(SENT_AWAY, '');
   if (STORES.test(calm) || GOES.test(calm) || OPENS.test(calm) || LETS_IN.test(calm) || TELLS.test(calm) || OPEN_VIEW.test(calm)) return true;
   const shown = /^\s*\(?\s*<([A-Za-z][\w.]*|(?=>))|\breturn\s*\(?\s*<([A-Za-z][\w.]*|(?=>))/.exec(calm);
-  if (shown && !A_REMARK.test(shown[1] ?? shown[2] ?? '')) return true;
-  for (const m of calm.matchAll(/(?<![\w$.])set([A-Z][\w$]*)\s*\(\s*(?!false\b|null\b|undefined\b|''|""|\))/g)) if (opensName(m[1]!)) return true;
-  for (const m of calm.matchAll(/(?<!\b(?:const|let|var)\s+)(?<![\w$])([\w$]+)(?:\s*\.\s*value)?\s*(?:=(?![=>])\s*|\.\s*set\s*\(\s*)(?!false\b|null\b|undefined\b|''|"")/g)) if (opensName(m[1]!)) return true;
+  if (shown && !isRemark(shown[1] ?? shown[2] ?? '')) return true;
+  for (const m of calm.matchAll(/(?<![\w$.])set([A-Z][\w$]*)\s*\(\s*(?!false\b|null\b|undefined\b|''|""|\))/g)) if (opensName(m[1]!) || setterShowsPart(b, file, `set${m[1]}`)) return true;
+  for (const m of calm.matchAll(/(?<!\b(?:const|let|var)\s+)(?<![\w$])([\w$]+)(?:\s*\.\s*value)?\s*(?:=(?![=>])\s*|\.\s*set\s*\(\s*)(?!false\b|null\b|undefined\b|''|"")/g)) if (opensName(m[1]!) || showsPart(b, file, m[1]!)) return true;
   // set({ isAuthenticated: true })
   for (const m of calm.matchAll(/(?<![\w$])([\w$]+)\s*:\s*(?:true|!0)\b/g)) if (opensName(m[1]!)) return true;
   if (depth) return false;

@@ -9,7 +9,7 @@ import { extractPython } from './python.js';
 import { extractSql } from './sql.js';
 
 /** Bump when extractors change, so cached facts are rebuilt. */
-export const FACTS_VERSION = 11;
+export const FACTS_VERSION = 12;
 
 export function langOf(relPath: string): Lang {
   const name = path.posix.basename(relPath);

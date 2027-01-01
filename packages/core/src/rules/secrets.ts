@@ -5,8 +5,10 @@ import type { Finding } from '../types.js';
 import { entropy, isPage, isTestPath } from '../util.js';
 import { cloudSecrets } from './cloudsecrets.js';
 import { agentFileSecrets } from './known.js';
+import { SEED } from './known/accounts.js';
 import { bundledSecrets } from './served.js';
 import { finding, type Rule } from './rule.js';
+import { staysLocal } from './seedguard.js';
 
 interface SecretPattern {
   name: string;
@@ -28,6 +30,9 @@ function jwtRole(token: string): string | undefined {
 
 const WEAK_PASSWORDS = /^(password|postgres|root|admin|example|changeme|secret|pass|test|user|\$\{.*\}|\*+|x+|<.*>|\[.*\])$/i;
 
+/** The place of a password that is filled in later: `%s`, `%(password)s`, `{password}`, `$DB_PASSWORD`, `$(DB_PASSWORD)`, `#{password}`, `%DB_PASSWORD%`, `:password`. */
+const FILLED_LATER = /^(?:%(?:\[\d+\])?[sdvq]|%\(\w+\)s|%[A-Z][A-Z\d_]*%|[$#]?\{{1,2}[^{}]*\}{1,2}|\$\([\w.]+\)|\$[A-Z_][A-Z\d_]*|\$\w*(?:pass|pwd|pw|secret)\w*|:\w+)$/;
+
 export const SECRET_PATTERNS: SecretPattern[] = [
   // AWS's documentation keys (AKIAIOSFODNN7EXAMPLE and friends) end in EXAMPLE and are not secrets.
   { name: 'AWS access key', re: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g, check: (m) => !m.endsWith('EXAMPLE') },
@@ -46,7 +51,7 @@ export const SECRET_PATTERNS: SecretPattern[] = [
       const parts = /:\/\/[^:]+:([^@]+)@([^/:]+)/.exec(m);
       if (!parts) return false;
       const [, password, host] = parts;
-      return !WEAK_PASSWORDS.test(password!) && !/^(localhost|127\.0\.0\.1|0\.0\.0\.0|db|postgres|mysql|redis|mongo|host|example\.com)$/i.test(host!);
+      return !WEAK_PASSWORDS.test(password!) && !FILLED_LATER.test(password!) && !/^(localhost|127\.0\.0\.1|0\.0\.0\.0|db|postgres|mysql|redis|mongo|host|example\.com)$/i.test(host!);
     },
   },
 ];
@@ -124,7 +129,11 @@ export const hardcodedSecret: Rule = {
         }
         continue;
       }
-      for (const hit of scanTextForSecrets(graph.read(rel))) {
+      const hits = scanTextForSecrets(graph.read(rel));
+      // The invented password of sample accounts never reaches a server when the script refuses to run there. A real key is one everywhere.
+      const demo = !large && SEED.test(rel) && hits.some((h) => h.generic) && staysLocal(graph.read(rel));
+      for (const hit of hits) {
+        if (demo && hit.generic && /passw/i.test(hit.name)) continue;
         if ((hit.generic && test) || (large && (hit.generic || hit.name === 'Private key'))) continue;
         out.push(
           finding(

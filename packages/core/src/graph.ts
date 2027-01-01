@@ -7,7 +7,7 @@ import { loadConfig, type NotCookedConfig } from './config.js';
 import { normalizePyName, PY_COMES_WITH, PY_IMPORT_TO_PACKAGE, PY_NAMESPACE_PREFIXES, PYTHON_STDLIB } from './data/python.js';
 import { IndexStore } from './store.js';
 import type { FileRecord, ImportFact } from './types.js';
-import { parseJsonc } from './util.js';
+import { parseJsonc, plainText } from './util.js';
 import { SKIP_DIRS } from './walk.js';
 
 export type ImportKind = 'local' | 'package' | 'builtin' | 'unknown';
@@ -85,7 +85,7 @@ export class ProjectGraph {
     let t = this.text.get(rel);
     if (t === undefined) {
       try {
-        t = readFileSync(path.join(this.root, rel), 'utf8');
+        t = plainText(readFileSync(path.join(this.root, rel), 'utf8'));
       } catch {
         t = '';
       }

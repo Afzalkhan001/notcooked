@@ -17,7 +17,8 @@ import { commandInjection, massAssignment, pathTraversal, sqlInjection, ssrf, un
 import { knownLogin } from './known.js';
 import { firebaseOpen, openFunction, publicBucket } from './platform.js';
 import { openPort } from './network.js';
-import { doubleSpend, selfTrigger } from './races.js';
+import { selfTrigger } from './loops.js';
+import { doubleSpend } from './races.js';
 import { finding, type Rule } from './rule.js';
 import { envNotIgnored, hardcodedSecret, publicSecret, serviceRoleClient } from './secrets.js';
 import { conventionBreak, deadExport, duplicateFunction } from './quality.js';

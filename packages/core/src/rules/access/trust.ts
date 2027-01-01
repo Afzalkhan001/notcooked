@@ -36,7 +36,7 @@ const forAll = (s: Statement): boolean => s.allow && s.principals.some((p) => p 
 
 /** The shared login provider that a statement lets in, also when it is only named: `aws_iam_openid_connect_provider.github.arn`. */
 export function issuerOf(v: View, s: Statement): string | undefined {
-  // A list that holds only a reference comes back empty. Its text still has the name.
+  // Code names a provider in ways that the reader leaves out. The text of the statement still has the name.
   const names = [...(s.principals.length ? s.principals : [textOf(v, s)]), ...s.conditions.map((c) => c.key)].join(' ');
   const direct = SHARED.exec(names)?.[1];
   // A key or an address that is written out in full belongs to somebody else.

@@ -192,6 +192,53 @@ export default function Hooks() {
     expect(await found({ ...prisma('  await req.json();', DELIVER), 'prisma/seed.ts': "import { db } from '../lib/db';\nexport async function seed(req: Request) {\n  const { url } = await req.json();\n  await db.webhook.create({ data: { url } });\n}\n" })).toEqual([]);
   });
 
+  it('knows DynamoDB, from JavaScript and from Python', async () => {
+    const PKG = '{"dependencies":{"@aws-sdk/lib-dynamodb":"3.0.0","zod":"4.0.0"}}';
+    const SEND = "import { GetCommand } from '@aws-sdk/lib-dynamodb';\nexport async function notify(id: string) {\n  const hook = await hookOf(id);\n  await fetch(hook.targetUrl, { method: 'POST' });\n}\nasync function hookOf(id: string) {\n  const found = await db.send(new GetCommand({ TableName: process.env.HOOKS_TABLE, Key: { id } }));\n  return found.Item as Hook;\n}\n";
+    const save = (schema: string, item = 'hook') => ({
+      'package.json': PKG,
+      'src/http.ts': "export function bodyOf(event: { body?: string }, schema: ZodTypeAny) {\n  if (!event.body) throw new Error('No body');\n  return schema.parse(JSON.parse(event.body));\n}\n",
+      'src/hooks.ts': `import { PutCommand } from '@aws-sdk/lib-dynamodb';\nexport async function addHook(owner: string, input: HookInput) {\n  const hook = { ...input, owner, id: randomUUID() };\n  await db.send(new PutCommand({ TableName: process.env.HOOKS_TABLE, Item: ${item} }));\n  return hook;\n}\n`,
+      'src/api.ts': `import { z } from 'zod';\nimport { addHook } from './hooks';\nimport { bodyOf } from './http';\nconst hookBody = z.object({ ${schema} });\nexport const create = async (event) => {\n  const user = signedIn(event);\n  return answer(await addHook(user.id, bodyOf(event, hookBody)));\n};\n`,
+      'src/notify.ts': SEND,
+    });
+    expect(await found(save('targetUrl: z.url().max(300)'))).toEqual(['src/notify.ts:4']);
+    expect(await found(save('targetUrl: z.url().max(300)', '{ id: hook.id, targetUrl: input.targetUrl }'))).toEqual(['src/notify.ts:4']);
+    // The schema looks at where it points, or the visitor cannot send this field at all.
+    expect(await found(save('targetUrl: z.url().refine(pointsOutside)'))).toEqual([]);
+    expect(await found(save('title: z.string().max(80)'))).toEqual([]);
+
+    const py = (address: string) => ({
+      'requirements.txt': 'boto3\nflask\nrequests\n',
+      'app.py': `import boto3\nfrom flask import Flask, request\napp = Flask(__name__)\nhooks = boto3.resource("dynamodb").Table("hooks")\n\n@app.post("/hooks")\n@login_required\ndef add():\n    hooks.put_item(Item={"id": new_id(), "callback": ${address}})\n    return {}\n`,
+      'worker.py': 'import boto3\nimport requests\nhooks = boto3.resource("dynamodb").Table("hooks")\n\ndef notify(hook_id):\n    hook = hooks.get_item(Key={"id": hook_id})["Item"]\n    requests.post(hook["callback"], timeout=5)\n',
+    });
+    expect(await found(py('request.json["callback"]'))).toEqual(['worker.py:7']);
+    expect(await found(py('"https://hooks.example.com/" + new_id()'))).toEqual([]);
+  });
+
+  it('follows a form whose empty fields were left out', async () => {
+    const action = (fields: string) => ({
+      'package.json': NEXT,
+      'tsconfig.json': '{"compilerOptions":{"paths":{"@/*":["./*"]}}}',
+      'lib/forms.ts': "import { z } from 'zod';\nexport const profile = z.object({ bio: z.string().max(900), feedUrl: z.url({ protocol: /^https?$/ }).max(500).optional() });\nexport function filled(form: FormData) {\n  return Object.fromEntries([...form].filter(([, value]) => value !== ''));\n}\n",
+      'app/profile/actions.ts': `'use server';\nimport { db } from '@/lib/db';\nimport { filled, profile } from '@/lib/forms';\nexport async function saveProfile(form: FormData) {\n  const user = await signedIn();\n  const input = profile.safeParse(filled(form));\n  if (!input.success) return;\n  await db.author.update({ where: { id: user.id }, data: { ${fields} } });\n}\n`,
+      'lib/feeds.ts': "import { db } from './db';\nasync function read(feed: string) {\n  return (await fetch(feed)).text();\n}\nexport async function readAll() {\n  const authors = await db.author.findMany({ select: { id: true, feedUrl: true } });\n  for (const { id, feedUrl } of authors) {\n    if (feedUrl) await store(id, await read(feedUrl));\n  }\n}\n",
+    });
+    expect(await found(action('bio: input.data.bio, feedUrl: input.data.feedUrl ?? null'))).toEqual(['lib/feeds.ts:3']);
+    expect(await found(action('bio: input.data.bio'))).toEqual([]);
+  });
+
+  it('follows a body that a helper in the same file reads, also in Django', async () => {
+    const django = (saved: string) => ({
+      'requirements.txt': 'django\nrequests\n',
+      'shop/views.py': `import json\nfrom .models import Subscriber\n\ndef body_of(request):\n    try:\n        return json.loads(request.body)\n    except ValueError:\n        raise BadRequest(\"not json\")\n\n@login_required\ndef subscribe(request):\n    data = body_of(request)\n    Subscriber.objects.create(owner=request.user, notify_url=${saved})\n    return JsonResponse({\"ok\": True})\n`,
+      'shop/tell.py': 'import requests\nfrom .models import Subscriber\n\ndef tell(order_id):\n    for subscriber in Subscriber.objects.all():\n        requests.post(subscriber.notify_url, json={\"order\": order_id}, timeout=5)\n',
+    });
+    expect(await found(django('data[\"notify_url\"]'))).toEqual(['shop/tell.py:6']);
+    expect(await found(django('settings.HOOK_BASE + str(request.user.id)'))).toEqual([]);
+  });
+
   it('does not report a saved address that only a page shows', async () => {
     expect(
       await found({

@@ -33,6 +33,27 @@ describe('public-bucket: Azure', () => {
   });
 });
 
+describe('public-bucket: containers that are made from a list', () => {
+  const allowed = 'resource "azurerm_storage_account" "a" {\n  allow_nested_items_to_be_public = true\n}\n';
+
+  it('reports the entry that is open', async () => {
+    const map = (access: string) => `${allowed}resource "azurerm_storage_container" "c" {\n  for_each = {\n    website = "blob"\n    claims  = "${access}"\n  }\n  name = each.key\n  container_access_type = each.value\n}\n`;
+    expect(await tf(map('blob'))).toEqual(['infra/main.tf:7 high']);
+    expect(await tf(map('private'))).toEqual([]);
+
+    const list = (open: string) => `${allowed}variable "containers" {\n  default = [\n    { name = "site", open = true },\n    { name = "homework", open = ${open} },\n  ]\n}\nresource "azurerm_storage_container" "c" {\n  count = length(var.containers)\n  name = var.containers[count.index].name\n  container_access_type = var.containers[count.index].open ? "blob" : "private"\n}\n`;
+    expect(await tf(list('true'))).toEqual(['infra/main.tf:7 high']);
+    expect(await tf(list('false'))).toEqual([]);
+
+    const bicep = (access: string) => at({
+      'infra/files.bicep': "param containers array\nresource a 'Microsoft.Storage/storageAccounts@2023-01-01' = {\n  name: 'shop'\n  properties: { allowBlobPublicAccess: true }\n}\nresource c 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-01-01' = [for c in containers: {\n  name: 'shop/default/${c.name}'\n  properties: {\n    publicAccess: c.access\n  }\n}]\n",
+      'infra/main.bicep': `module files 'files.bicep' = {\n  name: 'files'\n  params: {\n    containers: [\n      { name: 'logos', access: 'Blob' }\n      { name: 'payroll', access: '${access}' }\n    ]\n  }\n}\n`,
+    });
+    expect(await bicep('Container')).toEqual(['infra/main.bicep:6 high']);
+    expect(await bicep('None')).toEqual([]);
+  });
+});
+
 describe('public-bucket: Google Cloud', () => {
   const member = (role: string, who = 'allUsers', bucket = 'patients') => `resource "google_storage_bucket" "${bucket}" {\n  name = "clinic-${bucket}"\n}\nresource "google_storage_bucket_iam_member" "m" {\n  bucket = google_storage_bucket.${bucket}.name\n  role = "${role}"\n  member = "${who}"\n}\n`;
 
@@ -53,6 +74,33 @@ describe('public-bucket: Google Cloud', () => {
     expect(await at({ 'app/files.py': 'def save_contract(data, key):\n    blob = bucket.blob(key)\n    blob.upload_from_string(data)\n    blob.make_public()\n\ndef save_logo(data, key):\n    blob = bucket.blob(key)\n    blob.make_public()\n' })).toEqual(['app/files.py:4 high']);
   });
 
+  it('finds files that are saved for everyone', async () => {
+    const code = (call: string, name = 'src/files.ts') => at({ [name]: `import { Storage } from '@google-cloud/storage';\nconst bucket = new Storage().bucket(process.env.FILES!);\nexport async function keep(id: string, data: Buffer) {\n${call}\n}\n` });
+    expect(await code("  await bucket.upload('/tmp/out.pdf', {\n    destination: `invoices/${id}.pdf`,\n    public: true,\n  });")).toEqual(['src/files.ts:6 high']);
+    expect(await code("  const name = `medical/${id}.pdf`;\n  data.pipe(bucket.file(name).createWriteStream({ resumable: false, predefinedAcl: 'publicRead' }));")).toEqual(['src/files.ts:5 high']);
+    expect(await code("  await bucket.upload('/tmp/out.pdf', { destination: `invoices/${id}.pdf`, public: false });")).toEqual([]);
+    expect(await code("  await bucket.upload('/tmp/out.png', { destination: `avatars/${id}.png`, public: true });")).toEqual([]);
+    expect(await code("  await bucket.file(`invoices/${id}.pdf`).save(data, { predefinedAcl: 'projectPrivate' });")).toEqual([]);
+    // A field of a record is not the right to read a file.
+    expect(await code('  await db.invoice.create({ data: { id, public: true } });\n  await settings.save({ invoice: id, public: true });')).toEqual([]);
+    const py = (acl: string, folder = 'contracts') => at({ 'app/files.py': `from google.cloud import storage\n\ndef keep(data, number):\n    blob = storage.Client().bucket("shop").blob(f"${folder}/{number}.pdf")\n    blob.upload_from_string(\n        data,\n        predefined_acl="${acl}",\n    )\n` });
+    expect(await py('publicRead')).toEqual(['app/files.py:7 high']);
+    expect(await py('private')).toEqual([]);
+    expect(await py('publicRead', 'banners')).toEqual([]);
+  });
+
+  it('finds files whose own list lets everyone in', async () => {
+    const js = (call: string, folder = 'prescriptions') => at({ 'src/store.js': `const { Storage } = require('@google-cloud/storage');\nconst files = new Storage().bucket('shop');\nexports.keep = async (id, data) => {\n  const file = files.file(\`${folder}/\${id}.pdf\`);\n  await file.save(data);\n  ${call}\n};\n` });
+    expect(await js("await file.acl.add({ entity: 'allUsers', role: 'READER' });")).toEqual(['src/store.js:6 high']);
+    expect(await js('await file.acl.readers.addAllUsers();')).toEqual(['src/store.js:6 high']);
+    expect(await js("await file.acl.add({ entity: 'allUsers', role: 'OWNER' });", 'logos')).toEqual(['src/store.js:6 critical']);
+    expect(await js("await file.acl.add({ entity: 'allUsers', role: 'READER' });", 'logos')).toEqual([]);
+    expect(await js("await file.acl.add({ entity: 'user-office@shop.io', role: 'READER' });")).toEqual([]);
+    expect(await js("await file.acl.delete({ entity: 'allUsers' });")).toEqual([]);
+    expect(await at({ 'app/files.py': 'def publish_contract(number):\n    blob = bucket.blob(f"contracts/{number}.pdf")\n    blob.acl.all().grant_read()\n    blob.acl.save()\n' })).toEqual(['app/files.py:3 high']);
+    expect(await js("await files.file(`thumbnails/${id}-invoice.png`).save(data, { public: true });", 'notes')).toEqual([]);
+  });
+
   it('finds tables that every Google user can read', async () => {
     const dataset = (id: string, access: string) => `resource "google_bigquery_dataset" "d" {\n  dataset_id = "${id}"\n  access {\n    role = "READER"\n    ${access}\n  }\n}\n`;
     expect(await tf(dataset('orders', 'special_group = "allAuthenticatedUsers"'))).toEqual(['infra/main.tf:5 high']);
@@ -62,6 +110,37 @@ describe('public-bucket: Google Cloud', () => {
 });
 
 describe('public-bucket: AWS', () => {
+  it('reads policies that are written as blocks or as code', async () => {
+    const doc = (more = '', effect = 'Allow', bucket = 'invoices') => `resource "aws_s3_bucket" "${bucket}" {\n  bucket = "shop-${bucket}"\n}\ndata "aws_iam_policy_document" "p" {\n  statement {\n    effect = "${effect}"\n    actions = ["s3:GetObject", "s3:ListBucket"]\n    resources = [aws_s3_bucket.${bucket}.arn, "${'$'}{aws_s3_bucket.${bucket}.arn}/*"]\n    principals {\n      type = "*"\n      identifiers = ["*"]\n    }\n    ${more}\n  }\n}\nresource "aws_s3_bucket_policy" "p" {\n  bucket = aws_s3_bucket.${bucket}.id\n  policy = data.aws_iam_policy_document.p.json\n}\n`;
+    expect(await tf(doc())).toEqual(['infra/main.tf:9 high']);
+    expect(await tf(doc('', 'Deny'))).toEqual([]);
+    expect(await tf(doc('', 'Allow', 'site'))).toEqual([]);
+    expect(await tf(doc('condition {\n      test = "StringEquals"\n      variable = "aws:SourceVpce"\n      values = ["vpce-1"]\n    }'))).toEqual([]);
+    // Amazon refuses such a policy when the bucket blocks public access.
+    expect(await tf(`${doc()}resource "aws_s3_bucket_public_access_block" "b" {\n  bucket = aws_s3_bucket.invoices.id\n  block_public_policy = true\n  restrict_public_buckets = true\n}\n`)).toEqual([]);
+    expect(await tf(`${doc()}resource "aws_s3_bucket_website_configuration" "w" {\n  bucket = aws_s3_bucket.invoices.id\n}\n`)).toEqual([]);
+
+    const cdk = (who: string, prefix = 'invoices') => at({ 'lib/files.ts': `import * as iam from 'aws-cdk-lib/aws-iam';\nbucket.addToResourcePolicy(new iam.PolicyStatement({\n  actions: ['s3:GetObject'],\n  principals: [${who}],\n  resources: [bucket.arnForObjects('${prefix}/*')],\n}));\n` });
+    expect(await cdk('new iam.AnyPrincipal()')).toEqual(['lib/files.ts:4 high']);
+    expect(await cdk('new iam.AnyPrincipal()', 'banners')).toEqual([]);
+    expect(await cdk("new iam.ServicePrincipal('cloudfront.amazonaws.com')")).toEqual([]);
+    expect(await at({ 'lib/files.ts': "const patients = new s3.Bucket(this, 'Patients');\npatients.grantPublicAccess('scans/*');\nconst site = new s3.Bucket(this, 'Site');\nsite.grantPublicAccess();\n" })).toEqual(['lib/files.ts:2 high']);
+  });
+
+  it('reads bucket policies in CloudFormation', async () => {
+    const policy = (effect: string) => at({ 'template.yaml': `Resources:\n  IncidentFiles:\n    Type: AWS::S3::Bucket\n  IncidentFilesPolicy:\n    Type: AWS::S3::BucketPolicy\n    Properties:\n      Bucket: !Ref IncidentFiles\n      PolicyDocument:\n        Statement:\n          - Effect: ${effect}\n            Principal: { AWS: '*' }\n            Action: s3:GetObject\n            Resource: !Sub '\${IncidentFiles.Arn}/*'\n` });
+    expect(await policy('Allow')).toEqual(['template.yaml:11 high']);
+    expect(await policy('Deny')).toEqual([]);
+  });
+
+  it('finds uploads that are open to everyone', async () => {
+    const multer = (acl: string, folder = 'contracts') => at({ 'src/upload.js': `import multerS3 from 'multer-s3';\nexport const upload = multer({\n  storage: multerS3({\n    s3,\n    bucket: process.env.FILES,\n    acl: '${acl}',\n    key: (req, file, done) => done(null, \`${folder}/\${req.user.id}\`),\n  }),\n});\n` });
+    expect(await multer('public-read')).toEqual(['src/upload.js:6 high']);
+    expect(await multer('private')).toEqual([]);
+    expect(await multer('public-read', 'avatars')).toEqual([]);
+    expect(await at({ 'src/up.ts': "import { Upload } from '@aws-sdk/lib-storage';\nexport const send = (id: string, Body: Buffer) =>\n  new Upload({\n    client,\n    params: { Bucket: 'shop', Key: `payslips/${id}.pdf`, Body, ACL: 'public-read' },\n  }).done();\n" })).toEqual(['src/up.ts:5 high']);
+  });
+
   it('finds database copies that are given to everyone', async () => {
     expect(await tf('resource "aws_db_snapshot" "s" {\n  shared_accounts = ["all"]\n}\n')).toEqual(['infra/main.tf:2 critical']);
     expect(await tf('resource "aws_db_snapshot" "s" {\n  shared_accounts = ["123456789012"]\n}\n')).toEqual([]);

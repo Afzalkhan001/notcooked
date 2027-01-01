@@ -1,10 +1,13 @@
 // Access-control rules: auth-missing (routes, admin pages, server actions) and webhook-unverified.
 import path from 'node:path';
+import { insideParens, splitArgs } from '../code.js';
 import type { ProjectGraph } from '../graph.js';
 import type { Finding, RouteFact } from '../types.js';
 import { openFunctions } from './cloudfn.js';
-import { gatesOf } from './gates.js';
+import { gatesOf, isGate, provesSender, refusesStrangers } from './gates.js';
+import { aboutPeople, changesData, changesThroughHelper, COSTLY, EXPORT_PATH, handsOutPeople, provesItself, readsData, smallWork } from './handlerdata.js';
 import { exitsOutsideDev, insideDevBlock, joinPath, mountChains, refusesOutsideDev } from './mounts.js';
+import { beforeSignIn, isPublicPath, isSignedOutAction } from './openpaths.js';
 import { definitions, reaches } from './reach.js';
 import { finding, type Rule } from './rule.js';
 import { flowOf, type Unit } from './taint.js';
@@ -19,12 +22,6 @@ export const PY_AUTH_SIGNAL =
 /** Callable functions get the caller in `request.auth` (or `context.auth`). */
 const FIREBASE_SIGNAL = new RegExp(`${JS_AUTH_SIGNAL.source}|\\b(?:request|req|context|ctx)\\s*\\??\\.\\s*auth\\b|\\{[^{}]*\\bauth\\b[^{}]*\\}\\s*\\)\\s*=>`, 'i');
 
-export const JS_DB_WRITE =
-  /\.(insert|update|upsert|delete|remove|destroy|createMany|updateMany|deleteMany|save|rpc|(?:update|delete|insert|replace)One|insertMany|bulkWrite|bulkCreate|findByIdAnd(?:Update|Delete|Remove)|findOneAnd(?:Update|Delete|Replace|Remove))\s*\(|\.(create)\s*\(\s*\{|\b(INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM)\b|\b(writeFile|unlink|rm)\s*\(/i;
-
-export const PY_DB_WRITE =
-  /session\.(add|commit|delete|merge|execute)|db\.(add|commit|delete|execute|insert|update)|objects\.(create|update|bulk_create|get_or_create|update_or_create)|\.(save|delete)\(\)|\.(insert_one|insert_many|update_one|update_many|delete_one|delete_many|replace_one)\(|\.table\([^)]*\)\.(insert|update|upsert|delete)|\b(INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM)\b/i;
-
 export const WEBHOOK_VERIFY = /constructEvent|verifySignature|verifyWebhook|webhooks?\.verify|timingSafeEqual|compare_digest|createHmac|hmac\.new|svix|new\s+Webhook\s*\(|validateRequest|verify_webhook|construct_event|x-hub-signature|x-signature|signature/i;
 
 /** `if (!hookGate(req, res)) return`, `if (webhookRejected(req)) return res.status(401)`: checked by a function of the project's own. */
@@ -33,19 +30,7 @@ const WEBHOOK_CHECK = /\bif\s*\(\s*!?\s*(?:\(?\s*await\s+)?[\w$.]*(?:gate|verif|
 /** Responses that turn a visitor away. */
 const DENIES = /redirect|rewrite|notFound|unauthorized|forbidden|protect|\b40[13]\b|\bthrow\b|require[A-Z]/;
 
-export const JS_DB_READ = /\.(findMany|findUnique|findFirst|select|query|execute|selectFrom|aggregate)\s*(?:<[^>]*>)?\(|\bSELECT\s/i;
-export const PY_DB_READ = /\.query\b|\bselect\(|\.objects\.|\.table\(|\.execute\(/;
-/** Columns about a person that a public endpoint should not hand out. */
-export const PERSONAL = /\b(?:(?:\w+_)?e_?mail|\w+Email|phone(?:_?number)?|date_of_birth|birth_?date|dateOfBirth|dob|(?:home|shipping|billing|street)_?address|ssn|passport\w*|salary|password_?hash|resume_?url)\b/i;
-export const PERSON_TABLE = /\.(?:users?|customers?|patients?|employees?|contacts?)\s*\.\s*find(?:Many|First)\b|\b(?:User|Customer|Patient|Employee|Contact)\.(?:query|objects)\b|\bselect\(\s*(?:User|Customer|Patient|Employee|Contact)\b/;
-export const EXPORT_PATH = /(^|[/_-])export([/_.-]|$)/i;
-/** The link itself proves who is asking: a one-time token, a code or a signature. */
-export const CAPABILITY = /\b(\w*token\w*|signature|secret|otp|code)\b/i;
-/** Work that costs money or reaches other people. */
-export const COSTLY = /\bfetch\s*\(|\baxios\b|openai|anthropic|\bgenerateText\b|\bstreamText\b|\bresend\b|sendgrid|twilio|\bsend_?(?:mail|email|sms|message)\w*\s*\(|\.emails\.send|\bhttpx\.|\brequests\.(?:post|get)\(/i;
-
 const ADMIN_SEGMENT = /^(admin|_admin|administrator|internal|staff|superadmin|super-admin|backoffice|back-office|ops)$/i;
-const PUBLIC_PATH = /(^|\/)(auth|login|logout|signin|sign-in|signout|sign-out|signup|sign-up|register|callback|oauth|health|healthz|status|ping|og|sitemap|robots|contact|newsletter|subscribe|unsubscribe|waitlist|public|forgot-password|reset-password|verify|verify-email|track|analytics|feedback|trpc)(\/|$|\.)/i;
 
 export function isAdminPath(p: string): boolean {
   return p.split('/').some((s) => ADMIN_SEGMENT.test(s));
@@ -54,11 +39,6 @@ export function isAdminPath(p: string): boolean {
 export function isWebhookPath(p: string): boolean {
   return /webhook|(^|[/_-])(inbound|hooks?)([/_-]|$)/i.test(p);
 }
-
-/** Server actions people use before they are signed in. */
-const SIGNED_OUT_ACTION = /^(log_?(in|out)|sign_?(in|up|out)|register|create_?account|verify_?email|(un)?subscribe|join_?waitlist|(send|submit)_?(contact|feedback)\w*)(_?action)?$/i;
-/** These too, as long as the caller proves who they are with a token or code. */
-const TOKEN_ACTION = /^((request|forgot|reset|confirm|set)_?password\w*|(accept|confirm|verify|redeem)_?(email|invite|invitation|code|token)\w*)$/i;
 
 /** A page without its imports and inline server actions: a check inside an action does not protect the page around it. */
 function pageOnly(text: string): string {
@@ -128,7 +108,6 @@ export function middlewareCovers(mws: NextMiddleware[], fileRel: string, routePa
 /** Code of a file, or of some of its lines, with the comments blanked out. */
 export const codeOf = (graph: ProjectGraph, rel: string, line = 1, endLine = Infinity): string => flowOf(graph).linesOf(rel).slice(line - 1, endLine).join('\n');
 
-/** Does code call a helper or use a decorator (from the same file, or imported from a local one) whose body matches? */
 /** Is Next.js middleware the only thing that checks who calls this? */
 export function onlyMiddleware(graph: ProjectGraph, c: RouteCheck): boolean {
   if (!c.middleware.length || c.devOnly || JS_AUTH_SIGNAL.test(c.body) || helperMatches(graph, c.file, c.body, JS_AUTH_SIGNAL)) return false;
@@ -138,6 +117,7 @@ export function onlyMiddleware(graph: ProjectGraph, c: RouteCheck): boolean {
   }
 }
 
+/** Does code call a helper or use a decorator (from the same file, or imported from a local one) whose body matches? */
 export function helperMatches(graph: ProjectGraph, fileRel: string, body: string, signal: Pick<RegExp, 'test'>): boolean {
   const f = graph.files.get(fileRel);
   if (!f) return false;
@@ -217,6 +197,54 @@ export function handlerMethod(graph: ProjectGraph, file: string, body: string): 
   return m && m[2] !== 'bind' ? flowOf(graph).resolve(file, m[2]!, m[1]!.slice(0, -1)) : undefined;
 }
 
+/** The function an Express route hands the request to, also inside a wrapper: `router.post('/pay', wrap(payments.create))`. */
+function handlerOf(graph: ProjectGraph, file: string, body: string): Unit | undefined {
+  const call = /\.\s*(?:get|post|put|patch|delete|all)\s*\(/.exec(body);
+  if (!call) return undefined;
+  let last = splitArgs(insideParens(body, call.index + call[0].length - 1)).filter((a) => a.trim()).at(-1)?.replace(/\.\s*bind\s*\([^()]*\)\s*$/, '') ?? '';
+  for (let wrapped; (wrapped = /^\s*(?:[\w$]+\.)*[\w$]+\(([\s\S]*)\)\s*$/.exec(last)); ) last = splitArgs(wrapped[1]!)[0]!;
+  const named = /^\s*((?:[\w$]+\.)*)([\w$]+)\s*$/.exec(last);
+  return named ? flowOf(graph).resolve(file, named[2]!, named[1]!.slice(0, -1)) : undefined;
+}
+
+/** In Python `session` is mostly the connection to the database: `db.session.commit()`, `session: Session = Depends(…)`. */
+const DB_SESSION =
+  /\bdb\s*\.\s*session\b|\b(?:async_)?session\s*(?::\s*[\w.[\], ]{0,60}=|=(?=\s*(?:\w*Session\w*|session_?(?:maker|factory|local))\s*\())|\b(?:Async)?Session\w*\s*\(|\b(?:async_)?session\s*\.\s*(?:(?:add|add_all|commit|execute|exec|query|scalars?|scalar_one\w*|delete|merge|flush|refresh|rollback|close|begin\w*|bulk_\w+)\s*\(|get\s*\(\s*[A-Z])/g;
+
+/** Looks at the caller and sends strangers away. The same test as for other code, without mistaking the database for a visitor. */
+export const asksCaller = (text: string): boolean => CHECKS_CALLER(/\bdef\s/.test(text) ? text.replace(DB_SESSION, '_') : text);
+
+/** Does this code find out who is calling, itself or in a function it uses? */
+function checksCaller(graph: ProjectGraph, file: string, text: string, signal: RegExp): boolean {
+  if (signal.test(text) || refusesStrangers(text) || provesSender(text) || helperMatches(graph, file, text, signal) || unknownGuard(graph, file, text)) return true;
+  const calls = graph.files.get(file)?.lang === 'py' ? text.replace(/\b(?:Depends|Security)\(\s*([\w.]+)/g, '$1()').replace(/^([ \t]*@[\w.]+)[ \t]*$/gm, '$1()') : text;
+  return reaches(graph, file, calls, asksCaller) || reaches(graph, file, calls, refusesStrangers) || reaches(graph, file, calls, provesSender, 3);
+}
+
+const receiverOf = (graph: ProjectGraph, file: string, line: number): string | undefined => /(?<![\w$.])([\w$]+(?:\.[\w$]+)*)\s*\.\s*(?:use|all|get|post|put|patch|delete|head|options|route)\s*\(/.exec(codeOf(graph, file, line, line))?.[1];
+
+const isBelow = (at: string, base: string): boolean => {
+  const start = base.replace(/[:*({[].*$/s, '').replace(/\/$/, '');
+  return !start || at === start || at.startsWith(`${start}/`);
+};
+
+/** Does a `router.use(gate)` in this file stand in front of the route? `stops` decides whether a middleware is a gate. */
+function gatedInFile(graph: ProjectGraph, file: string, route: RouteFact, stops: (text: string) => boolean): boolean {
+  const uses = graph.files.get(file)!.facts.routes.filter((r) => r.isMiddleware);
+  if (!uses.length) return false;
+  const on = receiverOf(graph, file, route.line);
+  const mounts = on ? uses.filter((u) => u.guards.some((g) => g.trim() === on)) : [];
+  return uses.some((u) => {
+    const from = receiverOf(graph, file, u.line);
+    const same = !on || !from || on === from;
+    const inFront = same ? u.line < route.line && isBelow(route.path, u.path) : mounts.some((m) => m === u || (receiverOf(graph, file, m.line) === from && u.line < m.line && isBelow(m.path, u.path)));
+    // The stored text of a function written in place is cut short.
+    if (inFront) return u.guards.some((g) => stops(/=>|\bfunction\b/.test(g) ? codeOf(graph, file, u.line, u.endLine) : g));
+    // How the two belong together is not written in this file, so a clear name is enough.
+    return !same && !mounts.length && u.line < route.line && u.guards.some((g) => JS_AUTH_SIGNAL.test(g));
+  });
+}
+
 const routeCache = new WeakMap<ProjectGraph, RouteCheck[]>();
 
 /**
@@ -262,7 +290,9 @@ function computeRoutes(graph: ProjectGraph): RouteCheck[] {
   const aliases = pyAuthAliases(graph);
   const gates = gatesOf(graph);
   const guardChecks = (file: string, text: string, signal: RegExp) =>
-    signal.test(text) || helperMatches(graph, file, /^[\w$]+$/.test(text) ? `${text}()` : text, signal) || (graph.files.get(file)?.lang !== 'py' && /^(?:[\w$]+\.)*[\w$]+$/.test(text) && gates.guardName(text.split('.').pop()!, signal));
+    graph.files.get(file)?.lang === 'py'
+      ? checksCaller(graph, file, text, signal)
+      : signal.test(text) || helperMatches(graph, file, /^[\w$]+$/.test(text) ? `${text}()` : text, signal) || isGate(graph, file, text) || (/^(?:[\w$]+\.)*[\w$]+$/.test(text) && gates.guardName(text.split('.').pop()!, signal));
 
   for (const [rel, f] of graph.files) {
     if (!f.facts.routes.length) continue;
@@ -281,7 +311,8 @@ function computeRoutes(graph: ProjectGraph): RouteCheck[] {
       });
       // `app.post(path, requireClient(async (req, res) => …))`, `app.get(path, Client.requireClient(orders(ctx)))`
       const wrapper = isPy ? undefined : /^[^(]*\([^,]*,(?:[^,()]*,)*\s*(?:[\w$]+\.)*([\w$]+)\s*\(/.exec(body)?.[1];
-      const own = signal.test(body) || helperMatches(graph, rel, body, signal) || unknownGuard(graph, rel, body) || reaches(graph, rel, isPy ? body.replace(/\b(?:Depends|Security)\(\s*([\w.]+)/g, '$1()') : body, CHECKS_CALLER);
+      // What a page does in the browser protects nothing, so there only the usual names count.
+      const own = route.framework === 'next-page' && f.facts.directives.includes('use client') ? signal.test(body) || helperMatches(graph, rel, body, signal) : checksCaller(graph, rel, body, signal);
       const guarded =
         (!!wrapper && gates.guardName(wrapper, signal)) ||
         (!isPy && route.guards.some((g) => guardChecks(rel, g, signal))) ||
@@ -294,12 +325,11 @@ function computeRoutes(graph: ProjectGraph): RouteCheck[] {
       if (!isProtected && route.framework === 'next-page') isProtected = layoutsAbove(graph, rel).some((l) => JS_AUTH_SIGNAL.test(graph.read(l)) && DENIES.test(graph.read(l)));
       let maybeMounted = false;
       if (!isProtected && route.framework === 'express') {
-        const handler = handlerMethod(graph, rel, body);
-        isProtected = !!handler && (signal.test(handler.text) || helperMatches(graph, handler.file, handler.text, signal));
+        const handler = handlerOf(graph, rel, body);
+        isProtected = !!handler && checksCaller(graph, handler.file, handler.text, signal);
       }
       if (!isProtected && route.framework === 'express') {
-        // A file-level router.use(auth) above this route protects it.
-        isProtected = f.facts.routes.some((r) => r.isMiddleware && r.line < route.line && r.guards.some((g) => JS_AUTH_SIGNAL.test(g)));
+        isProtected = gatedInFile(graph, rel, route, (g) => guardChecks(rel, g, signal));
         // So does a gate that another file installed on the same app.
         if (!isProtected && !mounted) isProtected = gates.covers(rel, route.method, route.path || '/');
         // Auth middleware elsewhere may guard the path this router is mounted on.
@@ -312,7 +342,7 @@ function computeRoutes(graph: ProjectGraph): RouteCheck[] {
       }
       let elsewhere = guarded || middleware.length > 0 || (isProtected && !own);
       if (!elsewhere && route.framework === 'next-page') elsewhere = layoutsAbove(graph, rel).some((l) => JS_AUTH_SIGNAL.test(codeOf(graph, l)) && DENIES.test(codeOf(graph, l)));
-      if (!elsewhere && route.framework === 'express') elsewhere = f.facts.routes.some((r) => r.isMiddleware && r.line < route.line && r.guards.some((g) => guardChecks(rel, g, signal))) || (!mounted && gates.covers(rel, route.method, route.path || '/'));
+      if (!elsewhere && route.framework === 'express') elsewhere = gatedInFile(graph, rel, route, (g) => guardChecks(rel, g, signal)) || (!mounted && gates.covers(rel, route.method, route.path || '/'));
       if (!elsewhere && isPy) elsewhere = /(APIRouter|FastAPI)\([^)]*dependencies\s*=|before_(app_)?request/.test(codeOf(graph, rel));
       out.push({
         route,
@@ -325,7 +355,7 @@ function computeRoutes(graph: ProjectGraph): RouteCheck[] {
         middleware,
         gatewayOnly,
         maybeMounted,
-        writes: (isPy ? PY_DB_WRITE : JS_DB_WRITE).test(body),
+        writes: changesData(body, isPy),
         body,
       });
     }
@@ -342,11 +372,17 @@ export const authMissing: Rule = {
   run({ graph }) {
     const checks = checkRoutes(graph);
     const out: Finding[] = [...weakChecks(this, graph, checks), ...openFunctions(this, graph)];
+    // What a service does for a route says less than what the route does itself, so it only counts where people can sign in.
+    const signsIn = checks.some((c) => c.isProtected);
     for (const c of checks) {
       const { route, file } = c;
       if (c.isProtected || c.devOnly || isWebhookPath(c.path)) continue;
+      const handler = route.framework === 'express' ? handlerOf(graph, file, c.body) : undefined;
+      const code = handler?.text ?? c.body;
+      const from = handler?.file ?? file;
       // Reads the signature of the sender: a webhook under another name.
-      if (/constructEvent|construct_event|['"][\w-]*signature['"]/i.test(c.body)) continue;
+      if (/constructEvent|construct_event|['"][\w-]*signature['"]/i.test(code)) continue;
+      if (beforeSignIn(c.path, route.framework === 'next-page' ? 'GET' : route.method, code)) continue;
       const where = `${route.method === 'ALL' ? '' : route.method + ' '}${c.path}`;
       const mounted = c.maybeMounted;
       if (isAdminPath(c.path)) {
@@ -365,14 +401,15 @@ export const authMissing: Rule = {
         );
         continue;
       }
-      if (route.framework === 'next-page' || PUBLIC_PATH.test(c.path)) continue;
+      if (route.framework === 'next-page') continue;
       const isPy = graph.files.get(file)!.lang === 'py';
+      // A handler that cannot be read is believed when its route says DELETE.
+      const changes = changesData(code, isPy) || (route.framework === 'express' && route.method === 'DELETE') || (signsIn && MUTATING.has(route.method) && !smallWork(c.path) && changesThroughHelper(graph, from, code));
+      if (isPublicPath(c.path, route.method, changes)) continue;
       if (
-        !(c.writes && MUTATING.has(route.method)) &&
+        !(changes && MUTATING.has(route.method)) &&
         (route.method === 'GET' || route.method === 'ALL') &&
-        (isPy ? PY_DB_READ : JS_DB_READ).test(c.body) &&
-        (PERSONAL.test(c.body) || PERSON_TABLE.test(c.body) || EXPORT_PATH.test(c.path)) &&
-        !CAPABILITY.test(c.body)
+        ((readsData(code, isPy) && (aboutPeople(code) || EXPORT_PATH.test(c.path)) && !provesItself(code)) || (signsIn && handsOutPeople(graph, from, code, isPy)))
       ) {
         out.push(
           finding(
@@ -387,8 +424,8 @@ export const authMissing: Rule = {
         continue;
       }
       if (!MUTATING.has(route.method)) continue;
-      if (route.method === 'ALL' && !c.writes) continue;
-      if (c.writes) {
+      if (route.method === 'ALL' && !changes) continue;
+      if (changes) {
         out.push(
           finding(
             this,
@@ -399,7 +436,7 @@ export const authMissing: Rule = {
             mounted ? 'medium' : 'critical',
           ),
         );
-      } else if (COSTLY.test(c.body)) {
+      } else if (COSTLY.test(code)) {
         out.push(
           finding(
             this,
@@ -419,8 +456,8 @@ export const authMissing: Rule = {
       for (const s of f.facts.symbols) {
         if (!s.exported || s.kind !== 'function') continue;
         const body = codeOf(graph, rel, s.line, s.endLine);
-        if (!JS_DB_WRITE.test(body) || SIGNED_OUT_ACTION.test(s.name) || (TOKEN_ACTION.test(s.name) && CAPABILITY.test(body))) continue;
-        if (JS_AUTH_SIGNAL.test(body) || helperMatches(graph, rel, body, JS_AUTH_SIGNAL)) continue;
+        if (isSignedOutAction(s.name, body) || !(changesData(body, false) || (signsIn && !smallWork(s.name) && changesThroughHelper(graph, rel, body)))) continue;
+        if (checksCaller(graph, rel, body, JS_AUTH_SIGNAL)) continue;
         out.push(
           finding(
             this,
@@ -453,8 +490,9 @@ export const webhookUnverified: Rule = {
       // `app.post('/webhooks/stripe', raw, stripeWebhook)`: the check is in the function that is passed.
       const body = `${c.body}\n${handlerName(c.body)}()`;
       if ([WEBHOOK_VERIFY, WEBHOOK_CHECK].some((re) => re.test(body) || helperMatches(graph, c.file, body, re))) continue;
-      const handler = c.route.framework === 'express' ? handlerMethod(graph, c.file, c.body) : undefined;
+      const handler = c.route.framework === 'express' ? handlerOf(graph, c.file, c.body) : undefined;
       if (handler && [WEBHOOK_VERIFY, WEBHOOK_CHECK].some((re) => re.test(handler.text) || helperMatches(graph, handler.file, handler.text, re))) continue;
+      if (reaches(graph, c.file, c.body, provesSender, 3) || (handler && (provesSender(handler.text) || reaches(graph, handler.file, handler.text, provesSender, 3)))) continue;
       out.push(
         finding(
           this,

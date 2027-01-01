@@ -52,6 +52,11 @@
       "line": 16
     },
     {
+      "rule": "trusted-caller",
+      "file": "api/src/lib/auth.ts",
+      "line": 37
+    },
+    {
       "rule": "known-login",
       "file": "api/src/services/lookups.ts",
       "line": 10

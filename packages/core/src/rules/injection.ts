@@ -1,96 +1,20 @@
 // Values from a request that reach something dangerous: SQL, a shell, eval, HTML, the file system, an outgoing
 // request, or a database row. All of them build on the tracker in taint.ts.
-import path from 'node:path';
-import { firstArg, insideParens, lineAt, splitArgs } from '../code.js';
-import type { ProjectGraph } from '../graph.js';
+import { firstArg, insideParens, splitArgs } from '../code.js';
 import type { Finding } from '../types.js';
 import { toolValue } from './agenttools.js';
 import { finding, type Rule } from './rule.js';
-import { isClientFile } from './secrets.js';
+import type { Built } from './built.js';
+import { callsTo, DEV_CODE, dynamic, eachUnit, esc, expanded, short, type Call } from './calls.js';
 import { literals, readExpr } from './expressions.js';
 import { reaches } from './reach.js';
 import { storageKeys } from './storagekey.js';
 import { savedEarlier, type Saved } from './stored.js';
-import { flowOf, validatedRoute, type Flow, type Unit } from './taint.js';
+import { validatedRoute, type Flow, type Unit } from './taint.js';
 
-export interface Call {
-  at: number;
-  /** What matched, up to the opening parenthesis. */
-  name: string;
-  args: string;
-  line: number;
-  end: number;
-}
-
-/** Is this offset inside a quoted string on its line? Then it is text about code, not code. */
-export function inString(text: string, at: number): boolean {
-  const before = text.slice(text.lastIndexOf('\n', at - 1) + 1, at).replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`/g, '');
-  return /["']/.test(before.replace(/\w'\w/g, ''));
-}
-
-/** Calls matched by a pattern that ends with the opening parenthesis. */
-export function* callsTo(flow: Flow, u: Unit, re: RegExp): Generator<Call> {
-  for (const m of u.text.matchAll(re)) {
-    if (inString(u.text, m.index)) continue;
-    const open = m.index + m[0].length - 1;
-    const args = insideParens(u.text, open);
-    // `async open(amount) {` defines a method, it does not call one.
-    if (u.lang === 'js' && /^\)\s*\{/.test(u.text.slice(open + 1 + args.length, open + 12 + args.length))) continue;
-    const lead = /^\s*/.exec(m[0])![0].length;
-    yield { at: m.index, name: m[0].slice(0, -1).trim(), args, line: flow.line(u, m.index + lead), end: open + args.length + 1 };
-  }
-}
-
-/** One-off scripts and migrations are run by the developer, not by visitors. */
-const DEV_CODE = /(^|\/)(?:scripts?|migrations?|alembic|seeds?|seeders?|tools|bench|fixtures)\/|(^|\/)(?:seed|migrate)\.\w+$/;
-const short = (s: string) => s.trim().replace(/\s+/g, ' ').slice(0, 60);
-const esc = (s: string) => s.replace(/[$.*+?^{}()|[\]\\]/g, '\\$&');
-
-/** Like `flow.built`, and also when the whole text is a request value. */
-function dynamic(flow: Flow, u: Unit, expr: string, at: number, safe?: RegExp): ReturnType<Flow['built']> {
-  const b = flow.built(u, expr, { at, safe });
-  if (b.status !== 'fixed') return b;
-  const e = expr.trim();
-  const known = /^[\w$]+$/.test(e) && flow.assignsOf(u).some((a) => a.names.includes(e) && !a.destructured);
-  if (!literals(e, u.lang).length && !known && flow.exposure(u, e) && !flow.checked(u, e)) return { status: 'tainted', value: short(e), before: '' };
-  return b;
-}
-
-/** An expression with the variables in it replaced by what they were set to. */
-export function expanded(flow: Flow, u: Unit, expr: string): string {
-  // Each assignment is used once and the text has a limit. In minified code thousands of variables share a name,
-  // so following every path would never end.
-  const LIMIT = 20_000;
-  const used = new Set<string>([expr]);
-  let out = expr;
-  let latest = [expr];
-  for (let depth = 0; depth < 3 && latest.length && out.length < LIMIT; depth++) {
-    const names = new Set(latest.flatMap((e) => [...e.slice(0, LIMIT).matchAll(/(?<![.\w$'"])[A-Za-z_$][\w$]*/g)].map((m) => m[0])));
-    latest = [];
-    for (const a of flow.assignsOf(u)) {
-      if (out.length >= LIMIT) break;
-      if (used.has(a.rhs) || !a.names.some((n) => names.has(n))) continue;
-      used.add(a.rhs);
-      latest.push(a.rhs);
-      out += `\n${a.rhs}`;
-    }
-  }
-  return out.slice(0, LIMIT);
-}
-
-export function eachUnit(graph: ProjectGraph, hint: RegExp, skipClient: boolean, run: (flow: Flow, u: Unit) => void, wholeFile = false): void {
-  const flow = flowOf(graph);
-  const client = new Map<string, boolean>();
-  for (const u of flow.units) {
-    if (!hint.test(wholeFile ? flow.text(u.file) : u.text)) continue;
-    if (skipClient) {
-      let c = client.get(u.file);
-      if (c === undefined) client.set(u.file, (c = isClientFile(graph, u.file)));
-      if (c) continue;
-    }
-    run(flow, u);
-  }
-}
+// The other rules know these from here.
+export { callsTo, eachUnit, expanded, inString, type Call } from './calls.js';
+export { xss } from './xss.js';
 
 // ---------------------------------------------------------------------------
 // sql-injection
@@ -126,7 +50,7 @@ export const sqlInjection: Rule = {
           if (flow.exposure(u, value) === 'whole') out.push(finding(this, u.file, c.line, 'The caller writes the whole filter for this query, so they can test any column, including ones you never return (such as a password hash), one guess at a time.', 'Build the filter yourself from the fields you support: `where: { role: input.role }`.', 'high'));
         }
       }
-      const report = (c: Call, b: ReturnType<Flow['built']>) => {
+      const report = (c: Call, b: Built) => {
         if (b.status === 'suspect' && DEV_CODE.test(u.file)) return;
         covered.push([c.at, c.end]);
         out.push(
@@ -190,7 +114,7 @@ export const commandInjection: Rule = {
   run({ graph }) {
     const out: Finding[] = [];
     eachUnit(graph, /exec|spawn|system|popen|subprocess|\$`/i, true, (flow, u) => {
-      const add = (c: Call, b: ReturnType<Flow['built']>) => {
+      const add = (c: Call, b: Built) => {
         const tool = b.status === 'suspect' ? toolValue(graph, u, c.at, expanded(flow, u, b.value!)) : undefined;
         if (tool?.limited) return;
         if (tool) {
@@ -278,141 +202,6 @@ export const unsafeEval: Rule = {
         out.push(finding(this, u.file, c.line, `${c.name}() without SafeLoader can create any Python object${tainted ? ', and the YAML comes from the request' : ''}.`, 'Use yaml.safe_load().', tainted ? 'critical' : 'medium'));
       }
     });
-    return out;
-  },
-};
-
-// ---------------------------------------------------------------------------
-// xss
-// ---------------------------------------------------------------------------
-
-const CLEANED = /sanitiz|sanitis|purify|\bxss\s*\(|escape|\bbleach\b|\bnh3\b|encodeURIComponent|\bhe\s*\.\s*encode|striptags|strip_tags|toStaticMarkup|renderToString|codeToHtml|highlight|\bhljs\b|\bshiki\b|\bkatex\b|\bPrism\b|JSON\s*\.\s*stringify|\btojson\b/i;
-const CLEAN_CALL = /(?:sanitiz|sanitis|purify|escape|encode|bleach|nh3|clean|xss)\w*(?:\s*\.\s*\w+)?\s*\(|\.(?:toFixed|toISOString|toLocaleString)\s*\(|\|\s*e\b/i;
-/** Text the project itself wrote: markdown files, translations, CSS. */
-const OWN_CONTENT = /readFile|gray-?matter|\bmatter\(|contentlayer|\bcss\b|styles?\b|\bmdx?\b.*from\s+['"]\.|from ['"][^'"]*\.md/i;
-const STORED_TEXT = /^[\w$]+(?:\??\.[\w$]+)*\??\.(?:body|content|name|full_?name|display_?name|title|description|bio|about|message|comment|text|subject|html|notes?|summary|caption|label|address|company)$/i;
-const HTML_FIX = 'Clean it before it is shown: `DOMPurify.sanitize(html)` in JavaScript, `nh3.clean(html)` in Python. If it is plain text, output it normally and let the framework escape it.';
-
-export const xss: Rule = {
-  id: 'xss',
-  family: 'security',
-  severity: 'high',
-  title: 'Unescaped HTML from data',
-  description: 'Putting data into a page as raw HTML lets whoever wrote that data run scripts in your visitors’ browsers and act as them.',
-  run({ graph }) {
-    const out: Finding[] = [];
-    const flow = flowOf(graph);
-
-    /** Is this value cleaned, constant, or written by the project itself? */
-    const clean = (u: Unit, expr: string, depth = 0): boolean => {
-      const e = expr.trim().replace(/^await\s+/, '').replace(/\s*(?:\|\||\?\?|\bor\b)\s*(?:''|""|``)$/, '').replace(/!$/, '');
-      if (!e || CLEANED.test(e.replace(/(["'])(?:\\.|(?!\1).)*\1/g, ''))) return true;
-      const lits = literals(e, u.lang);
-      if (lits.length === 1 && lits[0]!.start === 0 && lits[0]!.end === e.length) return lits[0]!.values.every((v) => clean(u, v, depth + 1));
-      if (/^[A-Z][A-Z0-9_]*$/.test(e) || /^(?:\d+|true|false|null|undefined|None)$/.test(e)) return true;
-      if (/(?:^|\.)(?:safe|clean|sanitized|escaped|trusted)\w*$/i.test(e)) return true;
-      if (depth > 4) return false;
-      const call = /^((?:[\w$]+\s*\.\s*)*)([\w$]+)\s*\(/.exec(e);
-      if (call) {
-        const helper = flow.resolve(u.file, call[2]!, call[1]!.replace(/\s|\.$/g, ''));
-        if (helper) return CLEANED.test(helper.text);
-      }
-      const name = /^[\w$]+$/.exec(e)?.[0];
-      if (name) {
-        const from = flow.assignsOf(u).filter((a) => a.names.includes(name));
-        if (from.length) return from.every((a) => !a.destructured && clean(u, a.rhs, depth + 1));
-        // A prop: look at what the component is given.
-        if (u.name && u.params.some((p) => p.names.some((n) => n.name === name))) {
-          const uses = flow.units.flatMap((v) => [...v.text.matchAll(new RegExp(`<${esc(u.name!)}\\b[^>]*?\\b${esc(name)}=(\\{)`, 'g'))].map((m) => ({ v, value: insideParens(v.text, m.index + m[0].length - 1) })));
-          if (uses.length) return uses.every(({ v, value }) => clean(v, value, depth + 1));
-        }
-      }
-      return false;
-    };
-
-    for (const u of flow.units) {
-      const t = u.text;
-      if (u.lang === 'js') {
-        for (const m of t.matchAll(/dangerouslySetInnerHTML\s*=\s*\{\s*\{\s*__html\s*:\s*/g)) {
-          const value = readExpr(t, m.index + m[0].length, 'js');
-          if (clean(u, value) || OWN_CONTENT.test(value) || /readFile|\bmatter\(/.test(t)) continue;
-          out.push(finding(this, u.file, flow.line(u, m.index), `${short(value)} is put into the page as raw HTML. If anyone else can write it, their scripts run for every visitor.`, HTML_FIX));
-        }
-        for (const m of t.matchAll(/\.\s*(?:innerHTML|outerHTML)\s*\+?=(?!=)\s*|\.\s*insertAdjacentHTML\s*\(\s*[^,()]+,\s*|\bdocument\s*\.\s*write(?:ln)?\s*\(\s*/g)) {
-          if (inString(t, m.index)) continue;
-          const value = readExpr(t, m.index + m[0].length, 'js');
-          if (clean(u, value)) continue;
-          // Up to the end of the value: a callback inside it can have variables of its own.
-          const b = flow.built(u, value, { at: m.index + m[0].length + value.length, safe: CLEAN_CALL });
-          // `h`, built up from fixed text and numbers a few lines earlier, counts as fixed text too.
-          if (b.status === 'fixed' && literals(/^[\w$]+$/.test(value.trim()) ? expanded(flow, u, value.trim()) : value, 'js').length) continue;
-          out.push(finding(this, u.file, flow.line(u, m.index), `${b.value ?? short(value)} is written into the page as raw HTML, so any script in it runs.`, 'Use textContent for text, or clean the HTML first with DOMPurify.sanitize().'));
-        }
-        for (const c of callsTo(flow, u, /\b(?:res|response|reply|ctx|c)\s*(?:\.\s*(?:status|type|set|header|code)\s*\((?:[^()]|\([^()]*\))*\)\s*)*\.\s*(?:send|end|write|html)\s*\(|\bnew\s+(?:Next)?Response\s*\(/g)) htmlAnswer(this, u, firstArg(c.args), c);
-        continue;
-      }
-      for (const c of callsTo(flow, u, /\bHTMLResponse\s*\(|\bmake_response\s*\(|(?<![\w.])Response\s*\(/g)) htmlAnswer(this, u, firstArg(c.args).replace(/^\s*(?:content|response)\s*=\s*/, ''), c);
-      if (u.route?.framework === 'flask') {
-        for (const m of t.matchAll(/^[ \t]*return[ \t]+(?=\S)/gm)) if (!/^render_template/.test(t.slice(m.index + m[0].length))) htmlAnswer(this, u, readExpr(t, m.index + m[0].length, 'py'), { at: m.index, line: flow.line(u, m.index) });
-      }
-      for (const c of callsTo(flow, u, /(?<![.\w])(?:Markup|mark_safe)\s*\(|\bmarkupsafe\s*\.\s*Markup\s*\(/g)) {
-        const arg = firstArg(c.args);
-        if (clean(u, arg)) continue;
-        const b = flow.built(u, arg, { at: c.at, safe: CLEAN_CALL });
-        if (b.status === 'fixed' && literals(arg, 'py').length) continue;
-        out.push(finding(this, u.file, c.line, `${c.name}() tells the template that ${b.value ?? short(arg)} is safe HTML, but nothing cleans it.`, HTML_FIX));
-      }
-      for (const c of callsTo(flow, u, /\brender_template_string\s*\(/g)) {
-        const b = dynamic(flow, u, firstArg(c.args), c.at, CLEAN_CALL);
-        if (b.status === 'fixed') continue;
-        out.push(
-          b.status === 'tainted'
-            ? finding(this, u.file, c.line, `${b.value} comes from the request and becomes part of the template itself, so a visitor can run Python through {{ … }}.`, 'Keep the template fixed and pass the value in: render_template_string("Hello {{ name }}", name=name).', 'critical')
-            : finding(this, u.file, c.line, `${b.value} becomes part of the template itself. If a visitor can influence it, they can run Python through {{ … }}.`, 'Keep the template fixed and pass the value in as a variable.', 'medium'),
-        );
-      }
-    }
-
-    function htmlAnswer(rule: Rule, u: Unit, expr: string, c: { at: number; line: number }): void {
-      const text = expanded(flow, u, expr);
-      if (!literals(text, u.lang).some((l) => /<\s*(?:!doctype|html|body|head|div|p|h[1-6]|span|a|ul|li|table|td|script|img|b|strong|em|form|input|pre|br|svg|title|section|main)\b/i.test(l.parts.join('')))) return;
-      const b = flow.built(u, expr, { at: c.at, safe: CLEAN_CALL, only: STORED_TEXT });
-      if (b.status === 'fixed' || out.some((o) => o.file === u.file && o.line === c.line)) return;
-      if (b.status === 'suspect') {
-        // `<article>${ticket.body}</article>`: text someone typed earlier.
-        out.push(finding(rule, u.file, c.line, `${b.value} is put into the HTML as is. If a user can write that text, their script runs for everyone who opens the page.`, 'Escape it first (`escapeHtml(value)`, `markupsafe.escape(value)`), or render it through a template that escapes for you.'));
-        return;
-      }
-      out.push(finding(rule, u.file, c.line, `${b.value} comes from the request and is put into the HTML as is, so a link to this page can run a script in the visitor’s browser.`, 'Escape it first (`escapeHtml(value)`, `markupsafe.escape(value)`), or render it through a template that escapes for you.'));
-    }
-
-    // Templates: {{ x|safe }}, <%- x %>, {{{ x }}}, v-html, {@html x}
-    const python = flow.units.filter((u) => u.lang === 'py');
-    for (const [rel] of graph.files) {
-      const ext = path.posix.extname(rel).toLowerCase();
-      if (!['.html', '.htm', '.jinja', '.jinja2', '.j2', '.ejs', '.hbs', '.handlebars', '.vue', '.svelte'].includes(ext) || /(^|\/)(?:docs?|public|static|coverage|test|tests)\//.test(rel)) continue;
-      const text = graph.read(rel);
-      const found: Array<[number, string]> = [];
-      if (ext === '.vue') for (const m of text.matchAll(/\bv-html\s*=\s*"([^"]+)"/g)) found.push([m.index, m[1]!]);
-      else if (ext === '.svelte') for (const m of text.matchAll(/\{@html\s+([^}]+)\}/g)) found.push([m.index, m[1]!]);
-      else if (ext === '.ejs') for (const m of text.matchAll(/<%-\s*([\s\S]*?)-?%>/g)) found.push([m.index, m[1]!]);
-      else if (ext === '.hbs' || ext === '.handlebars') for (const m of text.matchAll(/\{\{\{\s*([^}]+?)\s*\}\}\}/g)) found.push([m.index, m[1]!]);
-      else for (const m of text.matchAll(/\{\{-?\s*((?:(?!\}\})[\s\S])*?)\|\s*safe\b/g)) found.push([m.index, m[1]!]);
-      for (const [at, raw] of found) {
-        const value = raw.trim();
-        if (CLEANED.test(value) || /^(?:include\b|yield\b|super\(\)|csrf|form\b)|^["'][^"']*["']$|\burl_for\(/.test(value)) continue;
-        if (/^(?:body|content)$/.test(value) && ['.ejs', '.hbs', '.handlebars'].includes(ext)) continue; // the page inside a layout
-        const last = /([\w$]+)\s*(?:\|[\s\S]*)?$/.exec(value.replace(/\([^)]*\)/g, ''))?.[1] ?? value;
-        const set = new RegExp(`(?<![\\w$])["']?${esc(last)}["']?\\s*[:=](?!=)\\s*`, 'g');
-        const cleaned = [...(ext === '.vue' || ext === '.svelte' ? [] : python), ...flow.units.filter((u) => u.lang === 'js' && ext !== '.html')].some((u) => [...u.text.matchAll(set)].some((m) => {
-          const rhs = firstArg(readExpr(u.text, m.index + m[0].length, u.lang));
-          return clean(u, rhs) && !literals(rhs, u.lang).some((l) => l.start === 0);
-        }));
-        const own = [...text.matchAll(set)].some((m) => CLEANED.test(text.slice(m.index, m.index + 160)));
-        if (cleaned || own) continue;
-        out.push(finding(this, rel, lineAt(text, at), `${short(value)} is output without escaping, so any script in it runs for everyone who opens the page.`, HTML_FIX));
-      }
-    }
     return out;
   },
 };

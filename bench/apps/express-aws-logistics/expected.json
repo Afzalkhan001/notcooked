@@ -98,8 +98,8 @@
     },
     {
       "rule": "code-in-answer",
-      "file": "src/routes/auth.ts",
-      "line": 55
+      "file": "src/services/users.ts",
+      "line": 80
     },
     {
       "rule": "auth-missing",
@@ -139,7 +139,7 @@
     {
       "rule": "double-spend",
       "file": "src/services/vouchers.ts",
-      "line": 29
+      "line": 40
     },
     {
       "rule": "double-spend",

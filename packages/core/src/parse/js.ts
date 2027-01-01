@@ -5,6 +5,8 @@ import { endLine, getParser, line, signatureOf, stringValue, walkNamed, type Gra
 const HTTP_EXPORTS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']);
 const EXPRESS_METHODS = new Set(['get', 'post', 'put', 'patch', 'delete', 'all']);
 const EXPRESS_OBJECT = /^(app|api|server|fastify|router|\w*Router|\w*router|\w*App)$/;
+/** `const orderRoutes = Router()`: takes routes, whatever it is called. */
+const MADE_ROUTER = /\b(?:const|let|var)\s+([\w$]+)\s*(?::[^=\n]{1,80})?=\s*(?:new\s+)?(?:express\s*\.\s*)?(?:Router|express|[fF]astify|Hono|OpenAPIHono|Elysia)\s*(?:<[^()\n]{0,200}>)?\(/g;
 
 const DECL_KIND: Record<string, SymbolKind> = {
   function_declaration: 'function',
@@ -67,10 +69,11 @@ export async function extractJs(text: string, grammar: Grammar, relPath: string)
     }
 
     const firebase = /['"]firebase-functions(?:\/[\w./-]+)?['"]/.test(text);
+    const routers = new Set([...text.matchAll(MADE_ROUTER)].map((m) => m[1]!));
     walkNamed(root, (n) => {
       switch (n.type) {
         case 'call_expression':
-          handleCall(n, facts);
+          handleCall(n, facts, routers);
           if (edgeFunction && /^(Deno\.serve|serve)$/.test(n.childForFieldName('function')?.text ?? '')) {
             facts.routes.push({ framework: 'supabase-fn', method: 'ALL', path: `/${edgeFunction}`, line: line(n), endLine: endLine(n), guards: [] });
           }
@@ -315,7 +318,9 @@ function addDeclarationSymbols(decl: Node, exported: boolean, out: SymbolFact[],
   return isDefault ? [] : names;
 }
 
-function handleCall(n: Node, facts: FileFacts): void {
+const takesRoutes = (on: Node, routers: Set<string>): boolean => on.type === 'identifier' && (EXPRESS_OBJECT.test(on.text) || routers.has(on.text));
+
+function handleCall(n: Node, facts: FileFacts, routers: Set<string>): void {
   const fn = n.childForFieldName('function');
   const args = n.childForFieldName('arguments');
   if (!fn || !args) return;
@@ -344,11 +349,11 @@ function handleCall(n: Node, facts: FileFacts): void {
     const prop = fn.childForFieldName('property')?.text;
     if (!obj || !prop) return;
     if (obj.type === 'call_expression' && EXPRESS_METHODS.has(prop) && prop !== 'all' && argList.length) {
-      const chain = routeChain(obj);
+      const chain = routeChain(obj, routers);
       if (chain) facts.routes.push({ framework: 'express', method: prop.toUpperCase() as HttpMethod, path: chain.path, line: line(fn.childForFieldName('property')!), endLine: endLine(n), guards: [...chain.guards, ...argList.slice(0, -1).map((a) => a.text.slice(0, 120))] });
       return;
     }
-    if (obj.type !== 'identifier' || !EXPRESS_OBJECT.test(obj.text)) return;
+    if (!takesRoutes(obj, routers)) return;
     const first = stringValue(argList[0]);
     if (EXPRESS_METHODS.has(prop) && first?.startsWith('/') && argList.length >= 2) {
       // `await api.post('/spend', { n })` calls a route of somebody else. A route ends with its handler, and nobody waits for it.
@@ -377,7 +382,7 @@ function handleCall(n: Node, facts: FileFacts): void {
 }
 
 /** The start of `router.route('/orders').all(requireUser).get(list).post(add)`: its address and what runs before every method. */
-function routeChain(call: Node): { path: string; guards: string[] } | undefined {
+function routeChain(call: Node, routers: Set<string>): { path: string; guards: string[] } | undefined {
   const guards: string[] = [];
   for (let at: Node | null = call; at?.type === 'call_expression'; ) {
     const fn: Node | null = at.childForFieldName('function');
@@ -386,7 +391,7 @@ function routeChain(call: Node): { path: string; guards: string[] } | undefined 
     const args = (at.childForFieldName('arguments')?.namedChildren ?? []).filter((a): a is Node => !!a && a.type !== 'comment');
     if (prop === 'route') {
       const path = stringValue(args[0]);
-      return path?.startsWith('/') && on?.type === 'identifier' && EXPRESS_OBJECT.test(on.text) ? { path, guards } : undefined;
+      return path?.startsWith('/') && on && takesRoutes(on, routers) ? { path, guards } : undefined;
     }
     if (!prop || !EXPRESS_METHODS.has(prop)) return undefined;
     if (prop === 'all') guards.unshift(...args.map((a) => a.text.slice(0, 120)));

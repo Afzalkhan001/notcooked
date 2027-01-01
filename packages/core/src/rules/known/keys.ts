@@ -125,18 +125,26 @@ export function* signingKeys(graph: ProjectGraph, u: Unit): Generator<Expr> {
     for (const m of code.matchAll(/(?<![\w$.])cookieParser\s*\(/g)) if (usesSignedCookies(graph)) yield argsOf(m)[0]!;
   }
   // A token of the project's own making
-  for (const m of code.matchAll(/\bcreateHmac\s*\(|\bhmac\s*\.\s*new\s*\(|\bsubtle\s*\.\s*(importKey)\s*\(/g)) {
-    const args = argsOf(m);
-    // importKey("raw", key, { name: "HMAC" }, false, ["sign", "verify"])
-    if (m[1] && !(/\bHMAC\b/.test(file) && /["'](?:sign|verify)["']/.test(args[4]?.text ?? ''))) continue;
-    const key = args[u.lang === 'py' ? 0 : 1];
+  for (const { key, web } of hmacKeys(graph, u)) {
     const base = u.file.split('/').at(-1)!.replace(/\.\w+$/, '');
-    if (!key || OTHER_HASH.test(`${u.name ?? ''} ${u.file} ${u.route?.path ?? ''}`)) continue;
+    if (OTHER_HASH.test(`${u.name ?? ''} ${u.file} ${u.route?.path ?? ''}`)) continue;
     const names = `${codeOnly(key.text, u.lang).replace(/TextEncoder/g, '')} ${settingNames(graph, unwrapped(key), 0).join(' ')}`;
     if (OTHER_HASH.test(names)) continue;
     // Without a telling name on the key, the function has to say that it signs a session or a token.
-    if (!SIGNS_PEOPLE_IN.test(names) && !((m[1] || SIGNS_TEXT.test(u.name ?? '')) && SIGNS_PEOPLE_IN.test(`${u.name ?? ''} ${base}`))) continue;
+    if (!SIGNS_PEOPLE_IN.test(names) && !((web || SIGNS_TEXT.test(u.name ?? '')) && SIGNS_PEOPLE_IN.test(`${u.name ?? ''} ${base}`))) continue;
     if (/session|cookie|token|sign_?in|log_?in/i.test(`${u.name ?? ''} ${codeOnly(file, u.lang)}`)) yield key;
+  }
+}
+
+/** The keys of signatures that a function makes or checks by hand. `web`: with Web Crypto. */
+export function* hmacKeys(graph: ProjectGraph, u: Unit): Generator<{ key: Expr; web: boolean }> {
+  const whole: Expr = { file: u.file, line: u.line, text: u.text, u };
+  for (const m of codeOf(u).matchAll(/\bcreateHmac\s*\(|\bhmac\s*\.\s*new\s*\(|\bsubtle\s*\.\s*(importKey)\s*\(/g)) {
+    const args = pieces(whole, m.index + m[0].length, insideParens(u.text, m.index + m[0].length - 1));
+    // importKey("raw", key, { name: "HMAC" }, false, ["sign", "verify"])
+    if (m[1] && !(/\bHMAC\b/.test(flowOf(graph).text(u.file)) && /["'](?:sign|verify)["']/.test(args[4]?.text ?? ''))) continue;
+    const key = args[u.lang === 'py' ? 0 : 1];
+    if (key) yield { key, web: !!m[1] };
   }
 }
 

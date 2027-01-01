@@ -197,6 +197,40 @@ describe('host-access: containers', () => {
     expect(await host({ 'compose.yaml': two, 'package.json': '{"dependencies":{"dockerode":"4"}}' })).toEqual(['compose.yaml:4 low']);
   });
 
+  it('finds full rights for an image from somewhere else, in a file that runs on a server', async () => {
+    const device = (image: string, more = 'privileged: true') => compose(`image: ${image}\n${more}`, 'docker-compose.prod.yml', 'scanner');
+    await table(host, {
+      'by the name of the file': [device('acme/label-scanner:2'), ['docker-compose.prod.yml:4 medium']],
+      'every right': [device('acme/label-scanner:2', 'cap_add:\n  - ALL'), ['docker-compose.prod.yml:4 medium']],
+      'by the web server beside it': [{ 'compose.yaml': 'services:\n  scanner:\n    image: acme/label-scanner\n    privileged: true\n  web:\n    image: caddy:2\n    ports: ["443:443"]\n' }, ['compose.yaml:4 medium']],
+      'one device': [device('acme/label-scanner:2', 'devices: ["/dev/usb/lp0"]\ncap_add: [SYS_RAWIO]'), []],
+      'off': [device('acme/label-scanner:2', 'privileged: false'), []],
+      'a tool that needs it': [device('tailscale/tailscale'), []],
+      'nobody knows where it runs': [compose('image: acme/label-scanner\nprivileged: true'), []],
+      'on a laptop': [compose('image: acme/label-scanner\nprivileged: true\nrestart: always', 'compose.dev.yaml'), []],
+      'in the folder that is shipped': [{ 'deploy/compose.yaml': 'services:\n  api:\n    image: ghcr.io/acme/api:3\n  scales:\n    image: weighco/scale-bridge:2\n    restart: always\n    privileged: true\n' }, ['deploy/compose.yaml:7 medium']],
+      'only developers start it': [device('acme/label-scanner:2', 'privileged: true\nprofiles: ["dev"]'), []],
+      // What a mount is for, only the maker of the image knows.
+      'socket': [device('acme/label-scanner:2', sock), []],
+    });
+  });
+
+  it('finds the socket of the container engine in a program on every server', async () => {
+    const daemon = (image: string, socket: string, name = 'cleaner', kind = 'DaemonSet') => ({ 'k8s/node.yaml': `apiVersion: apps/v1\nkind: ${kind}\nmetadata:\n  name: ${name}\nspec:\n  template:\n    spec:\n      containers:\n        - name: main\n          image: ${image}\n          volumeMounts: [{ name: s, mountPath: /s }]\n      volumes:\n        - name: s\n          hostPath:\n            path: ${socket}\n` });
+    const web = { '.github/workflows/ship.yml': 'on: push\njobs:\n  ship:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: docker/build-push-action@v6\n        with:\n          push: true\n          tags: ghcr.io/acme/web:4\n' };
+    await table(host, {
+      'containerd, private registry': [daemon('123456789012.dkr.ecr.eu-west-1.amazonaws.com/cleaner:1', '/run/containerd/containerd.sock'), ['k8s/node.yaml:15 high']],
+      'the same place as the app': [{ ...web, ...daemon('ghcr.io/acme/cleaner:1', '/var/run/docker.sock') }, ['k8s/node.yaml:15 high']],
+      'k3s, built here': [{ ...daemon('cleaner:1', '/run/k3s/containerd/containerd.sock'), 'release.sh': 'docker build -t cleaner:1 ./cleaner\n' }, ['k8s/node.yaml:15 high']],
+      'the folder of the socket': [daemon('shop.azurecr.io/cleaner:1', '/var/run/crio'), ['k8s/node.yaml:15 high']],
+      'in an ordinary app': [daemon('ghcr.io/acme/web:1', '/run/containerd/containerd.sock', 'web', 'Deployment'), ['k8s/node.yaml:15 high']],
+      'somebody else’s agent': [{ ...web, ...daemon('docker.io/other/agent:1', '/run/containerd/containerd.sock') }, []],
+      'a known agent': [daemon('shop.azurecr.io/mirror/fluent-bit:3', '/run/containerd/containerd.sock', 'logs'), []],
+      'another folder': [daemon('shop.azurecr.io/cleaner:1', '/var/log'), []],
+      'Terraform': [{ 'main.tf': 'resource "kubernetes_daemonset" "cleaner" {\n  spec {\n    template {\n      spec {\n        container {\n          name = "main"\n          image = "shop.azurecr.io/cleaner:1"\n        }\n        volume {\n          name = "s"\n          host_path {\n            path = "/run/containerd/containerd.sock"\n          }\n        }\n      }\n    }\n  }\n}\n' }, ['main.tf:12 high']],
+    });
+  });
+
   it('reads Kubernetes, Terraform, CloudFormation and Pulumi', async () => {
     const pod = (spec: string, kind = 'Deployment', name = 'api') => ({ 'k8s/app.yaml': `apiVersion: apps/v1\nkind: ${kind}\nmetadata:\n  name: ${name}\nspec:\n  template:\n    spec:\n${spec.replace(/^/gm, '      ')}\n` });
     const task = (more: string, c = 'privileged = true') => ({ 'main.tf': `resource "aws_ecs_task_definition" "api" {\n  ${more}\n  container_definitions = jsonencode([{\n    name = "api"\n    image = "api:1"\n    ${c}\n  }])\n}\n` });

@@ -1,6 +1,6 @@
 // Databases, server logins and admin ports that the whole internet can reach, in any cloud and in compose files.
 import type { ProjectGraph } from '../graph.js';
-import { runs, flag, isLoopback, isPractice, known, manifests, origin, type Resource, resources, type Service, services, texts } from '../infra.js';
+import { blocks, flag, forDevelopment, instances, isLoopback, isPractice, known, manifests, oncePerPlace, onServer, resources, runs, type Service, services, spot, texts } from '../infra.js';
 import { get, isFalse, isTrue, items, type Node, readYaml, str } from '../parse/config.js';
 import type { Finding, Severity } from '../types.js';
 import { flowOf } from './taint.js';
@@ -60,50 +60,25 @@ const inside = (ranges: Range[]) => [...PORTS].filter(([p]) => ranges.some((r) =
 // Firewall rules
 // ---------------------------------------------------------------------------
 
-/** `dynamic "ingress" { for_each = [22, 80] content { from_port = ingress.value } }` as plain blocks. */
-function dynamicBlocks(graph: ProjectGraph, r: Resource, name: string): Node[] {
-  const out: Node[] = [];
-  for (const d of items(r.body, 'dynamic')) {
-    if (d.tag !== name) continue;
-    const content = items(d, 'content')[0];
-    const iterator = str(d, 'iterator') || name;
-    for (const value of items(known(graph, r, get(d, 'for_each')))) {
-      if (!content?.map) continue;
-      const map = new Map<string, Node>();
-      for (const [k, v] of content.map) {
-        const fill = (n: Node): Node | undefined => {
-          if (n.list) return { ...n, list: n.list.map(fill).filter((x) => x !== undefined) };
-          const m = new RegExp(`^\\$?\\{?\\s*${iterator}\\.(?:value|key)(?:\\.(\\w+)|\\["(\\w+)"\\])?\\s*\\}?$`).exec(n.text ?? '');
-          if (!m) return n;
-          const found = m[1] || m[2] ? get(value, (m[1] ?? m[2])!) : value;
-          return found && { ...found, line: n.line };
-        };
-        const filled = fill(v);
-        if (filled) map.set(k, filled);
-      }
-      out.push({ line: d.line, map });
-    }
-  }
-  return out;
-}
-
 function firewallRules(graph: ProjectGraph): Opening[] {
   const out: Opening[] = [];
-  for (const r of resources(graph)) {
-    if (r.data || isPractice(r.file)) continue;
+  for (const r of resources(graph).filter((x) => !x.data && !isPractice(x.file)).flatMap((x) => instances(graph, x))) {
     const text = (n: Node | undefined, key: string) => known(graph, r, get(n, key))?.text ?? '';
     const all = (n: Node, ...keys: string[]) => keys.flatMap((k) => texts(graph, r, get(n, k)));
     const put = (n: Node, ranges: Array<Range | undefined>, sourceKeys: string[]) => {
-      const source = sourceKeys.map((k) => known(graph, r, get(n, k))).find((v) => v && open(items(v).map((x) => x.text ?? '')));
+      const source = sourceKeys.map((k) => known(graph, r, get(n, k))).find((v) => v && open(items(v).map((x) => x.text ?? '')))!;
+      // The entry of the list that says "everyone", when the rule is made from a list.
+      const entry = items(source).find((x) => x.place && open([x.text ?? '']));
+      const at = spot(r, entry ?? source, n.line || r.line);
       const good = ranges.filter((x) => x !== undefined);
-      if (good.length) out.push({ file: r.file, line: n.line || r.line, ranges: good, note: origin(r, source) });
+      if (good.length && !isPractice(at.file)) out.push({ ...at, ranges: good });
     };
 
     // AWS
     if (/^aws(?:ec2|default)?securitygroup$/.test(r.id) || /securitygroup(?:rule|ingress|ingressrule)$/.test(r.id)) {
       const own = /(?:rule|ingress)$/.test(r.id);
       if (own && get(r.body, 'type') && !/^ingress$/i.test(text(r.body, 'type'))) continue;
-      const rules = own ? [r.body] : [...items(r.body, 'ingress'), ...items(r.body, 'SecurityGroupIngress'), ...dynamicBlocks(graph, r, 'ingress')];
+      const rules = own ? [r.body] : [...blocks(graph, r, r.body, 'ingress'), ...blocks(graph, r, r.body, 'SecurityGroupIngress')];
       for (const n of rules) {
         const keys = ['cidr_blocks', 'ipv6_cidr_blocks', 'cidr_ipv4', 'cidr_ipv6', 'CidrIp', 'CidrIpv6'];
         if (!open(all(n, ...keys))) continue;
@@ -116,7 +91,7 @@ function firewallRules(graph: ProjectGraph): Opening[] {
 
     // Azure
     if (/networksecurity(?:group|groups|rule|groupssecurityrules)$/.test(r.id)) {
-      const rules = [...(/rules?$/.test(r.id) ? [r.body] : []), ...items(r.body, 'security_rule'), ...items(r.body, 'securityRules').map((n) => get(n, 'properties') ?? n), ...dynamicBlocks(graph, r, 'security_rule')];
+      const rules = [...(/rules?$/.test(r.id) ? [r.body] : []), ...blocks(graph, r, r.body, 'security_rule'), ...blocks(graph, r, r.body, 'securityRules').map((n) => get(n, 'properties') ?? n)];
       for (const n of rules) {
         if (!/^inbound$/i.test(text(n, 'direction')) || !/^allow$/i.test(text(n, 'access')) || NOT_TCP.test(text(n, 'protocol'))) continue;
         const keys = ['source_address_prefix', 'source_address_prefixes'];
@@ -128,7 +103,7 @@ function firewallRules(graph: ProjectGraph): Opening[] {
     if (/^(?:google|gcp)computefirewall$/.test(r.id) && !/^egress$/i.test(text(r.body, 'direction')) && !isTrue(known(graph, r, get(r.body, 'disabled')))) {
       if (!open(all(r.body, 'source_ranges'))) continue;
       const ranges: Array<Range | undefined> = [];
-      for (const a of [...items(r.body, 'allow'), ...items(r.body, 'allows')]) {
+      for (const a of [...blocks(graph, r, r.body, 'allow'), ...items(r.body, 'allows')]) {
         if (NOT_TCP.test(text(a, 'protocol'))) continue;
         ranges.push(...(get(a, 'ports') ? all(a, 'ports').map(range) : [EVERY]));
       }
@@ -136,8 +111,8 @@ function firewallRules(graph: ProjectGraph): Opening[] {
     }
 
     // DigitalOcean and Hetzner
-    if (/^digitaloceanfirewall$/.test(r.id)) for (const n of items(r.body, 'inbound_rule')) if (open(all(n, 'source_addresses')) && !NOT_TCP.test(text(n, 'protocol'))) put(n, [range(text(n, 'port_range') || 'all')], ['source_addresses']);
-    if (/^hcloudfirewall$/.test(r.id)) for (const n of items(r.body, 'rule')) if (/^in$/.test(text(n, 'direction')) && open(all(n, 'source_ips')) && !NOT_TCP.test(text(n, 'protocol'))) put(n, [range(text(n, 'port') || 'any')], ['source_ips']);
+    if (/^digitaloceanfirewall$/.test(r.id)) for (const n of blocks(graph, r, r.body, 'inbound_rule')) if (open(all(n, 'source_addresses')) && !NOT_TCP.test(text(n, 'protocol'))) put(n, [range(text(n, 'port_range') || 'all')], ['source_addresses']);
+    if (/^hcloudfirewall$/.test(r.id)) for (const n of blocks(graph, r, r.body, 'rule')) if (/^in$/.test(text(n, 'direction')) && open(all(n, 'source_ips')) && !NOT_TCP.test(text(n, 'protocol'))) put(n, [range(text(n, 'port') || 'any')], ['source_ips']);
   }
 
   // CDK
@@ -191,16 +166,16 @@ const EVERYONE = { start: /^(?:0\.0\.0\.0|0\.0\.0\.1|1\.0\.0\.0|1\.1\.1\.1)$/, e
 function databases(rule: Rule, graph: ProjectGraph, portOpen: boolean): Finding[] {
   const out: Finding[] = [];
   const everyone = (file: string, line: number, note = '') =>
-    out.push(finding(rule, file, line, `The database accepts connections from every address on the internet${note}. Only its password is left between strangers and the data.`, 'Allow only the addresses that need it, or use a private network. To connect from your own computer, use the provider’s login proxy or a tunnel.'));
+    void (isPractice(file) || out.push(finding(rule, file, line, `The database accepts connections from every address on the internet${note}. Only its password is left between strangers and the data.`, 'Allow only the addresses that need it, or use a private network. To connect from your own computer, use the provider’s login proxy or a tunnel.')));
   const reachable = (file: string, line: number, note = '') =>
     out.push(finding(rule, file, line, `The database gets a public address${note}${portOpen ? ', and a firewall rule in this project opens its port to everyone' : ', so one wide firewall rule is enough to expose it'}.`, 'Switch the public address off and let the app reach the database inside the private network. To connect from your own computer, use a tunnel through Session Manager or a bastion.', portOpen ? 'high' : 'medium'));
 
-  for (const r of resources(graph)) {
-    if (r.data || isPractice(r.file)) continue;
+  for (const r of resources(graph).filter((x) => !x.data && !isPractice(x.file)).flatMap((x) => instances(graph, x))) {
     const value = (key: string, n: Node = r.body) => known(graph, r, get(n, key));
     if (PUBLIC_DB.test(r.id) && (r.from !== 'code' || /rds|redshift|dms/i.test(r.kind))) {
       const v = value('publicly_accessible');
-      if (isTrue(v)) reachable(r.file, v!.line, origin(r, v));
+      const at = v && spot(r, v);
+      if (isTrue(v) && !isPractice(at!.file)) reachable(at!.file, at!.line, at!.note);
       // CDK gives a database in a public subnet a public address unless told otherwise.
       const subnet = r.from === 'code' ? get(r.body, 'vpc_subnets') : undefined;
       if (subnet && !get(r.body, 'publicly_accessible') && /SubnetType\.PUBLIC\b/.test(subnet.text ?? str(subnet, 'subnetType'))) reachable(r.file, subnet.line);
@@ -208,18 +183,20 @@ function databases(rule: Rule, graph: ProjectGraph, portOpen: boolean): Finding[
     if (/firewallrules?$/.test(r.id) && /sql|postgres|mysql|mariadb|redis|cosmos|synapse/.test(r.id)) {
       const start = value('start_ip_address') ?? value('start_ip');
       const end = value('end_ip_address') ?? value('end_ip');
-      if (EVERYONE.start.test(start?.text ?? '') && EVERYONE.end.test(end?.text ?? '')) everyone(r.file, start!.line, origin(r, start));
-      else if (start?.text === '0.0.0.0' && end?.text === '0.0.0.0')
-        out.push(finding(rule, r.file, start.line, 'This rule does not mean “nobody”: it lets every customer of Azure reach the database, not only your own apps.', 'If you can, connect the app through a private network and remove the rule. If you keep it, make sure the database password is long and random.', 'low'));
+      const at = start && spot(r, start);
+      if (at && EVERYONE.start.test(start.text ?? '') && EVERYONE.end.test(end?.text ?? '')) everyone(at.file, at.line, at.note);
+      else if (at && start.text === '0.0.0.0' && end?.text === '0.0.0.0' && !isPractice(at.file))
+        out.push(finding(rule, at.file, at.line, 'This rule does not mean “nobody”: it lets every customer of Azure reach the database, not only your own apps.', 'If you can, connect the app through a private network and remove the rule. If you keep it, make sure the database password is long and random.', 'low'));
     }
     if (/^(?:google|gcp)sqldatabaseinstance$/.test(r.id)) {
-      const nets = [...items(r.body, 'settings.ip_configuration.authorized_networks')];
-      const wide = nets.filter((n) => /^(?:0\.0\.0\.0\/[01]|128\.0\.0\.0\/1)$/.test(value('value', n)?.text ?? ''));
-      if (open(wide.map((n) => value('value', n)!.text!))) everyone(r.file, get(wide[0], 'value')!.line);
+      const wide = blocks(graph, r, r.body, 'settings.ip_configuration.authorized_networks').map((n) => value('value', n)).filter((v) => /^(?:0\.0\.0\.0\/[01]|128\.0\.0\.0\/1)$/.test(v?.text ?? '')) as Node[];
+      const at = open(wide.map((v) => v.text!)) ? spot(r, wide.find((v) => OPEN.test(v.text!)) ?? wide[0]!) : undefined;
+      if (at) everyone(at.file, at.line, at.note);
     }
     if (/^mongodbatlasprojectip(?:accesslist|whitelist)$/.test(r.id)) {
       const v = value('cidr_block') ?? value('ip_address');
-      if (v && open([v.text ?? ''])) out.push(finding(rule, r.file, v.line, 'The database accepts connections from every address on the internet. Only its password is left between strangers and the data.', 'List the addresses of your servers. If the host has no fixed addresses, use a private connection, or at least a long random password and a user with few rights.', 'medium'));
+      const at = v && spot(r, v);
+      if (at && open([v.text ?? '']) && !isPractice(at.file)) out.push(finding(rule, at.file, at.line, 'The database accepts connections from every address on the internet. Only its password is left between strangers and the data.', 'List the addresses of your servers. If the host has no fixed addresses, use a private connection, or at least a long random password and a user with few rights.', 'medium'));
     }
   }
 
@@ -278,12 +255,9 @@ function unlocked(s: Service): string | undefined {
   return undefined;
 }
 
-const PROXY = /(?:^|\/)(?:caddy|nginx|traefik|cloudflared|haproxy|nginx-proxy|acme-companion|certbot|kong|envoy|swag|nginx-proxy-manager)$/;
-
 function containers(rule: Rule, graph: ProjectGraph): Finding[] {
   const out: Finding[] = [];
   const all = services(graph);
-  const shipped = runs(graph).filter((c) => /\bdocker(?:-|\s+)compose\b.*\bup\b/.test(c.text) && (/\.github\/|deploy|release|provision|setup-server/i.test(c.file) || /\bssh\b/.test(c.text)));
   const fix = 'Remove the `ports` entry: other services in the same file reach it by its name. To connect from the server itself, write `127.0.0.1:` in front, for example `"127.0.0.1:5432:5432"`.';
   const noted = new Set<string>();
   for (const s of all) {
@@ -291,14 +265,10 @@ function containers(rule: Rule, graph: ProjectGraph): Finding[] {
     const port = s.ports.find((p) => !isLoopback(p.address));
     const insecure = s.ports.length ? adminWithoutLogin(s) : undefined;
     if (!port || (!STORE.test(s.image) && !insecure)) continue;
-    const beside = all.filter((x) => x.file === s.file);
-    const live =
-      /prod|deploy|server|live/i.test(s.file) ||
-      /^(?:always|unless-stopped)$/.test(str(s.body, 'restart')) ||
-      beside.some((x) => PROXY.test(x.image) || x.ports.some((p) => /^(?:80|443)$/.test(p.host))) ||
-      shipped.length > 0;
+    const sure = onServer(graph, s.file);
+    if (!sure && forDevelopment(graph, s.file)) continue;
     const open = insecure ?? unlocked(s);
-    if (!live) {
+    if (!sure && !/^(?:always|unless-stopped)$/.test(str(s.body, 'restart'))) {
       if (!insecure && !noted.has(s.file)) {
         noted.add(s.file);
         out.push(finding(rule, s.file, port.line, `If this file ever runs on a server, \`${s.name}\` is open to the whole internet: Docker opens its ports past the server’s own firewall (ufw).${open ? ` ${open}` : ''}`, fix, 'low'));
@@ -373,7 +343,7 @@ export const openPort: Rule = {
       );
     }
     const databasePort = rules.some((o) => inside(o.ranges).some((p) => p !== 22 && p !== 3389));
-    out.push(...databases(this, graph, databasePort), ...containers(this, graph));
+    out.push(...oncePerPlace(databases(this, graph, databasePort)), ...containers(this, graph));
     return out;
   },
 };

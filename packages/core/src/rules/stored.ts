@@ -13,6 +13,8 @@ export interface Saved {
   table?: string;
   file: string;
   line: number;
+  /** A record with several fields was saved, and only a schema says which: the files it can be in. */
+  schemas?: string[];
 }
 
 const JOB = '@job';
@@ -47,7 +49,7 @@ export interface Write {
 const WRITES = /\.\s*(create|createMany|insert|insertOne|insertMany|insert_one|insert_many|update|updateOne|updateMany|update_one|update_many|upsert|values|set|findByIdAndUpdate|findOneAndUpdate|replaceOne|replace_one|bulkCreate|add|send|enqueue|publish|trigger)\s*(?:<[^()]*?>)?\(|(?<![.\w$])(setDoc|updateDoc|addDoc)\s*\(/g;
 const TABLE_BEFORE = /\.\s*(?:from|table|collection|into|insert|update|insertInto)\s*\(\s*['"`]?([\w$.]+)['"`]?\s*\)|(?<![\w$])(?:knex|db|trx)\s*\(\s*['"](\w+)['"]\s*\)|(?<![\w$.])([A-Z][\w$]*)(?:\s*\.\s*objects)?(?:\s*\.\s*filter\([^()]*\))?\s*$|\.\s*([\w$]+)\s*$/g;
 /** Keys that wrap the columns of a row. */
-const WRAPS = /^(?:data|create|update|set|\$set|\$setOnInsert|values|body|payload|json)$/;
+const WRAPS = /^(?:data|create|update|set|\$set|\$setOnInsert|values|body|payload|json|Item)$/;
 
 /** The columns and values of a row written as an object, a list of objects, or named arguments. */
 export function* columns(text: string, lang: 'js' | 'py', at: number, depth = 0): Generator<{ field: string; value: string; at: number }> {
@@ -60,7 +62,7 @@ export function* columns(text: string, lang: 'js' | 'py', at: number, depth = 0)
     for (const part of splitArgs(t.slice(1, end))) {
       if (t[0] === '[') yield* columns(part, lang, from, depth + 1);
       else {
-        const kv = /^\s*(?:["']([\w$-]+)["']|([\w$]+))\s*(?::\s*([\s\S]*))?$/.exec(part);
+        const kv = /^\s*(?:["']([\w$:#-]+)["']|([\w$]+))\s*(?::\s*([\s\S]*))?$/.exec(part);
         const spread = /^\s*(?:\.\.\.|\*\*)\s*([\s\S]+)$/.exec(part);
         if (spread) yield { field: '*', value: spread[1]!.trim(), at: from };
         else if (kv) {
@@ -80,7 +82,8 @@ export function* columns(text: string, lang: 'js' | 'py', at: number, depth = 0)
     for (const part of splitArgs(text)) {
       const kw = /^\s*(\w+)\s*=(?!=)\s*([\s\S]+)$/.exec(part);
       const spread = /^\s*\*\*\s*([\s\S]+)$/.exec(part);
-      if (kw) yield { field: kw[1]!, value: kw[2]!.trim(), at: from + /^\s*/.exec(part)![0].length };
+      if (kw && WRAPS.test(kw[1]!) && /^[{[]/.test(kw[2]!)) yield* columns(kw[2]!, lang, from, depth + 1);
+      else if (kw) yield { field: kw[1]!, value: kw[2]!.trim(), at: from + /^\s*/.exec(part)![0].length };
       else if (spread) yield { field: '*', value: spread[1]!.trim(), at: from };
       from += part.length + 1;
     }
@@ -127,8 +130,38 @@ function* sqlWrites(text: string): Generator<Write> {
   }
 }
 
+const DYNAMO = /\bnew\s+(?:Put|Update)(?:Item)?Command\s*\(|(?:(?<![\w$.])([A-Za-z_]\w*)\s*)?\.\s*(?:put|update|putItem|updateItem|put_item|update_item)\s*\(/g;
+/** `tables.hooks`, `process.env.HOOKS_TABLE!`, `"hooks"`. A name like TABLE_NAME says nothing. */
+function dynamoTable(expr: string): string | undefined {
+  const name = /\bResource\.(\w+)\.name\b/.exec(expr)?.[1] ?? [...expr.matchAll(/[A-Za-z][\w-]*/g)].at(-1)?.[0].replace(/_?name$/i, '');
+  return name && thing(name) ? name : undefined;
+}
+
+/** DynamoDB: `new PutCommand({ TableName, Item })`, `client.put({ TableName, Item })`, `hooks.put_item(Item={…})`. */
+function* dynamoWrites(u: Unit): Generator<Write> {
+  if (!/\bTableName\b|\b(?:put|update)_item\b/.test(u.text)) return;
+  for (const m of u.text.matchAll(DYNAMO)) {
+    const open = m.index + m[0].length - 1;
+    const args = insideParens(u.text, open);
+    const named = /\bTableName\b['"]?\s*[:=]\s*([^,}\n]+)/.exec(args)?.[1];
+    if (!named && !/_item/.test(m[0]) && !/\bTableName\b/.test(args)) continue;
+    const table = dynamoTable(named ?? (/^(?:table|dynamo\w*|client|db|ddb|self)$/i.test(m[1] ?? 'table') ? (/\bTable\(\s*(['"][\w-]+)/.exec(u.text)?.[1] ?? '') : m[1]!));
+    const parts = [...splitArgs(args)].flatMap((p) => [...columns(p, u.lang, open + 1)]);
+    for (const c of parts) yield { ...c, value: c.value.replace(/^marshall\(([\s\S]*)\)$/, '$1'), table };
+    // UpdateExpression: 'SET #u = :url', with the names and the values beside it
+    const inner = (key: string) => new Map([...columns(parts.find((p) => p.field === key)?.value ?? '', u.lang, 0)].map((c) => [c.field, c.value]));
+    const names = inner('ExpressionAttributeNames');
+    const values = inner('ExpressionAttributeValues');
+    for (const s of (parts.find((p) => p.field === 'UpdateExpression')?.value ?? '').matchAll(/([#\w]+)\s*=\s*(:\w+)/g)) {
+      const value = values.get(s[2]!);
+      if (value) yield { field: names.get(s[1]!)?.replace(/["']/g, '') ?? s[1]!, value, table, at: m.index };
+    }
+  }
+}
+
 export function* writesIn(u: Unit): Generator<Write> {
   yield* sqlWrites(u.text);
+  yield* dynamoWrites(u);
   for (const m of u.text.matchAll(WRITES)) {
     const open = m.index + m[0].length - 1;
     const args = insideParens(u.text, open);
@@ -161,10 +194,19 @@ export function* writesIn(u: Unit): Generator<Write> {
   }
 }
 
+/** The files where the schema of what this function saves can be: its own, those of its callers, and what they import. */
+function schemaFiles(graph: ProjectGraph, flow: Flow, u: Unit): string[] {
+  const near = [u.file, ...callersOf(flow, u).map((c) => c.unit.file)];
+  return [...new Set(near.flatMap((file) => [file, ...(graph.files.get(file)?.facts.imports ?? []).map((i) => graph.resolve(file, i).target).filter((t): t is string => !!t && graph.files.has(t))]))];
+}
+
+/** Does a schema in these files let the visitor send this field? */
+const isOffered = (flow: Flow, files: string[], field: string) =>
+  files.some((f) => new RegExp(f.endsWith('.py') ? `^\\s+${field}\\s*:\\s*\\w` : `(?<![\\w$])["']?${field}["']?\\s*:\\s*(?:z|v|yup|Yup|Joi|joi|t|Type)\\s*\\.`, 'm').test(flow.text(f)));
+
 /** Does the schema check more about this field than that it looks like an address? */
-function fieldIsChecked(graph: ProjectGraph, flow: Flow, file: string, field: string): boolean {
-  const f = graph.files.get(file);
-  const texts = [file, ...(f?.facts.imports ?? []).map((i) => graph.resolve(file, i).target).filter((t): t is string => !!t && graph.files.has(t))].map((r) => flow.text(r));
+function fieldIsChecked(flow: Flow, files: string[], field: string): boolean {
+  const texts = files.map((r) => flow.text(r));
   const name = `["']?${field}["']?`;
   const js = new RegExp(`(?<![\\w$])${name}\\s*:\\s*z\\b[^,\\n]*(?:\\n\\s*\\.[^\\n]*)*?\\.\\s*(?:refine|superRefine|regex|startsWith|enum|pipe|transform|includes)\\b`);
   const py = new RegExp(`@(?:field_)?validator\\([^)]*["']${field}["'][\\s\\S]{0,600}?(?:host|netloc|ip_?address|is_private|allow|startswith)`, 'i');
@@ -206,7 +248,7 @@ function savedByVisitors(graph: ProjectGraph, guarded: (u: Unit) => boolean): Sa
   savedCache.set(graph, (out = []));
   const flow = flowOf(graph);
   for (const u of flow.units) {
-    if (SEEDS.test(u.file) || !/insert|create|update|upsert|values|\.set\(|save|commit|setDoc|addDoc|updateDoc|\.add\(|send|enqueue|publish|trigger/i.test(u.text)) continue;
+    if (SEEDS.test(u.file) || !/insert|create|update|upsert|values|\.set\(|put|save|commit|setDoc|addDoc|updateDoc|\.add\(|send|enqueue|publish|trigger/i.test(u.text)) continue;
     const browser = isClientFile(graph, u.file);
     let ok: boolean | undefined;
     for (const w of writesIn(u)) {
@@ -219,8 +261,9 @@ function savedByVisitors(graph: ProjectGraph, guarded: (u: Unit) => boolean): Sa
       if (set.some((a) => OWN_STORAGE.test(a.rhs))) continue;
       ok ??= guarded(u) || BY_ADMIN.test(u.text) || (u.route?.guards ?? []).some((g) => BY_ADMIN.test(g)) || callersOf(flow, u).some((c) => guarded(c.unit) || BY_ADMIN.test(c.unit.text));
       if (ok) break;
-      if (!all && fieldIsChecked(graph, flow, u.file, w.field)) continue;
-      out.push({ field: w.field, table: w.table, file: u.file, line: flow.line(u, w.at + /^\s*/.exec(u.text.slice(w.at))![0].length) });
+      const files = schemaFiles(graph, flow, u);
+      if (!all && fieldIsChecked(flow, files, w.field)) continue;
+      out.push({ schemas: all && flow.exposure(u, w.value) !== 'whole' ? files : undefined, field: w.field, table: w.table, file: u.file, line: flow.line(u, w.at + /^\s*/.exec(u.text.slice(w.at))![0].length) });
     }
   }
   return out;
@@ -230,14 +273,16 @@ function savedByVisitors(graph: ProjectGraph, guarded: (u: Unit) => boolean): Sa
 // What is fetched
 // ---------------------------------------------------------------------------
 
-const READS = /\.\s*(?:find\w*|select|query|execute|all|get|first|one|one_or_none|scalars?|scalar_one\w*|fetch(?:one|all|_one|_all|row)?|toArray|getDocs?|aggregate|objects|maybeSingle|single)\b|\bgetDocs?\s*\(|\bselect\s*\(|\bsql\s*`/;
+const READS = /\bnew\s+(?:Get|Query|Scan|BatchGet)(?:Item)?Command\s*\(|\.\s*(?:get_item|getItem|scan|find\w*|select|query|execute|all|get|first|one|one_or_none|scalars?|scalar_one\w*|fetch(?:one|all|_one|_all|row)?|toArray|getDocs?|aggregate|objects|maybeSingle|single)\b|\bgetDocs?\s*\(|\bselect\s*\(|\bsql\s*`/;
 
 /** Names of the tables an expression reads. */
 function tablesRead(rhs: string): string[] {
   const out: string[] = [];
   const re = /\.\s*([\w$]+)\s*\.\s*(?:find(?:First|Unique|Many|One|All|By\w+)?(?:OrThrow)?|aggregate)\s*(?:<[^()]*?>)?\(|(?<![\w$.])([A-Z][\w$]*)\s*\.\s*(?:find\w*|objects|query|select|where)\b|\.\s*(?:from|table|collection|selectFrom|query|get|scalars?)\s*\(\s*(?:select\s*\(\s*)?['"`]?([A-Za-z_][\w$.]*)['"`]?|(?<![\w$.])(?:select|get_object_or_404)\s*\(\s*([A-Z]\w*)|\b(?:collection|doc)\s*\(\s*[\w$]+\s*,\s*['"`]([\w-]+)|(?<![\w$])(?:knex|trx|db)\s*\(\s*['"](\w+)|\bfrom\s+["`]?([a-z_][\w.]*)/gi;
   for (const m of rhs.matchAll(re)) out.push((m[1] ?? m[2] ?? m[3] ?? m[4] ?? m[5] ?? m[6] ?? m[7])!);
-  return out.filter((n) => !/^(?:select|public|self|this|db|session)$/i.test(n)).map(thing);
+  // DynamoDB: `TableName: tables.hooks`, and `hooks.get_item(…)` in Python
+  for (const m of rhs.matchAll(/\bTableName\b['"]?\s*[:=]\s*([^,}\n]+)|(?<![\w.])(\w+)\s*\.\s*(?:get_item|scan)\s*\(/g)) out.push(dynamoTable(m[1] ?? m[2]!) ?? '');
+  return out.filter((n) => !/^(?:select|public|self|this|db|session|client)$/i.test(n)).map(thing).filter(Boolean);
 }
 
 interface Origin {
@@ -318,7 +363,7 @@ export function savedEarlier(graph: ProjectGraph, u: Unit, expr: string, guarded
   }
   if (!object || !field || !saved.length) return undefined;
   const name = plain(field);
-  const same = saved.filter((s) => plain(s.field) === name || (s.field === '*' && ADDRESS.test(field!)));
+  const same = saved.filter((s) => plain(s.field) === name || (s.field === '*' && ADDRESS.test(field!) && (!s.schemas || (isOffered(flow, s.schemas, field!) && !fieldIsChecked(flow, s.schemas, field!)))));
   if (!same.length) return undefined;
   if (/^(?:job|event|msg|message|task|payload|step)\s*\??\.\s*(?:data|payload|body|content)$|^(?:job|event|payload|message)$/.test(object.trim())) {
     const job = same.find((s) => s.table === JOB);

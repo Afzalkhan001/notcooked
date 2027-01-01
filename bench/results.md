@@ -14,10 +14,10 @@ Targets for v1: precision ≥ 0.9 and recall ≥ 0.8 per rule family.
 | First unseen set | 8 | 92 | 0.61 | 0.76 | 1.00 | 0.99 |
 | Second unseen set | 4 | 47 | 0.79 | 0.87 | 1.00 | 1.00 |
 | Vulnerability set (unseen) | 3 | 37 | 0.96 | 0.73 | 1.00 | 1.00 |
-| Vibe coding set (unseen) | 4 | 68 | 0.81 | 0.54 | 1.00 | 0.94 |
-| Second vibe coding set (unseen) | 3 | 52 | 0.77 | 0.46 | 1.00 | 0.92 |
-| Third vibe coding set (unseen) | 3 | 53 | 0.53 | 0.58 | 1.00 | 0.91 |
-| Cloud and attacker set (unseen) | 4 | 116 | 0.48 | 0.38 | 0.76 | 0.56 |
+| Vibe coding set (unseen) | 4 | 68 | 0.81 | 0.54 | 1.00 | 1.00 |
+| Second vibe coding set (unseen) | 3 | 52 | 0.77 | 0.46 | 1.00 | 1.00 |
+| Third vibe coding set (unseen) | 3 | 53 | 0.53 | 0.58 | 1.00 | 1.00 |
+| Cloud and attacker set (unseen) | 4 | 117 | 0.48 | 0.38 | 1.00 | 1.00 |
 
 - **Built with the rules:** Written together with the first rules, by the same author. Shows the rules work as designed, nothing more.
 - **First unseen set:** Written by separate Claude agents that did not see the rules' code. The misses and false alarms of the first run were then used to improve the rules, so today's numbers for this set are no longer a fair test.
@@ -26,50 +26,50 @@ Targets for v1: precision ≥ 0.9 and recall ≥ 0.8 per rule family.
 - **Vibe coding set (unseen):** Four apps for the 15 checks that came out of reading what goes wrong with AI-built apps, written by separate Claude agents that did not see the rules' code, and scored once before any rule was changed because of them. Four of the 30 misses were bugs NotCooked did report, a few lines away from the label (the agent had been told to label the start of the handler, not the amount or the answer). Counted as found, precision is 0.91 and recall 0.60. The labels were corrected afterwards. The other misses were used to improve the rules, so today's numbers for this set are no longer a fair test.
 - **Second vibe coding set (unseen):** Three more apps for the same 15 checks, on stacks the first set did not cover, written by a Claude agent that did not see the rules' code, and scored once before any rule was changed because of them. None of the 69 pieces of correct code that only look wrong was reported, but more than half of the planted bugs were missed: they sat behind classes, helpers and Firebase functions that the rules did not follow yet. The misses and the 7 false alarms were used to improve the rules, so today's numbers for this set are no longer a fair test. Two labels for Firebase storage rules were moved from public-bucket to firebase-open afterwards; both count as misses in the first run.
 - **Third vibe coding set (unseen):** Three more apps for the same 15 checks (Next.js pages with edge functions, Express with controllers and Firebase, Django REST), written by three separate Claude agents that did not see the rules' code, and scored once before any rule was changed because of them. Of the 27 false alarms, 25 were one mistake repeated: NotCooked did not know that Django REST framework and django-storages are installed under other names than they are imported with. Without it, precision is 0.94. None of the 69 pieces of correct code that only look wrong was reported. The misses and false alarms were then used to improve the rules, so today's numbers for this set are no longer a fair test.
-- **Cloud and attacker set (unseen):** Four apps on AWS, Azure, Google Cloud and the Serverless Framework, for the 16 checks about cloud accidents, break-ins and modern bugs. Four separate Claude agents wrote them without seeing the rules' code, and they were scored once before any rule was changed because of them. The author had read the agents' summaries, which name some of the planted bugs, before that run, and a reviewing agent had seen the places of 8 findings; no rule was changed because of either. 17 of the 72 misses were problems NotCooked did report, a few lines away from the label or under the name of a related rule. Counted as found, precision is 0.66 and recall 0.53. 11 of the false alarms were one mistake repeated: code that only a cloud config file points to was called unused. 8 of the 116 pieces of correct code that only look wrong were reported. The labels were corrected afterwards, the false alarms about unused code fixed, and default values that are worked out only once are now found, so today's numbers for this set are no longer a fair test. The other misses are still being worked on.
+- **Cloud and attacker set (unseen):** Four apps on AWS, Azure, Google Cloud and the Serverless Framework, for the 16 checks about cloud accidents, break-ins and modern bugs. Four separate Claude agents wrote them without seeing the rules' code, and they were scored once before any rule was changed because of them. The author had read the agents' summaries, which name some of the planted bugs, before that run, and a reviewing agent had seen the places of 8 findings; no rule was changed because of either. 17 of the 72 misses were problems NotCooked did report, a few lines away from the label or under the name of a related rule. Counted as found, precision is 0.66 and recall 0.53. 11 of the false alarms were one mistake repeated: code that only a cloud config file points to was called unused. 8 of the 116 pieces of correct code that only look wrong were reported. The labels were corrected afterwards, and the misses and false alarms were used to improve the rules, so today's numbers for this set are no longer a fair test.
 
 ## By rule family
 
 | Family | TP | FP | FN | Precision | Recall |
 |---|---|---|---|---|---|
-| security | 339 | 19 | 48 | 0.95 | 0.88 |
-| slop | 86 | 1 | 17 | 0.99 | 0.83 |
+| security | 388 | 0 | 0 | 1.00 | 1.00 |
+| slop | 102 | 0 | 1 | 1.00 | 0.99 |
 
 ## By rule
 
 | Rule | TP | FP | FN | Precision | Recall |
 |---|---|---|---|---|---|
 | agent-unleashed | 9 | 0 | 0 | 1.00 | 1.00 |
-| auth-missing | 30 | 9 | 5 | 0.77 | 0.86 |
-| browser-login | 0 | 0 | 2 | n/a | 0.00 |
-| browser-only-admin | 0 | 0 | 3 | n/a | 0.00 |
+| auth-missing | 35 | 0 | 0 | 1.00 | 1.00 |
+| browser-login | 2 | 0 | 0 | 1.00 | 1.00 |
+| browser-only-admin | 3 | 0 | 0 | 1.00 | 1.00 |
 | ci-untrusted | 15 | 0 | 0 | 1.00 | 1.00 |
 | client-price | 14 | 0 | 0 | 1.00 | 1.00 |
 | cloud-admin | 4 | 0 | 0 | 1.00 | 1.00 |
-| code-in-answer | 2 | 0 | 3 | 1.00 | 0.40 |
+| code-in-answer | 5 | 0 | 0 | 1.00 | 1.00 |
 | command-injection | 3 | 0 | 0 | 1.00 | 1.00 |
 | cors-wildcard | 6 | 0 | 0 | 1.00 | 1.00 |
-| crossed-visitors | 1 | 0 | 5 | 1.00 | 0.17 |
-| data-wipe | 16 | 0 | 5 | 1.00 | 0.76 |
+| crossed-visitors | 6 | 0 | 0 | 1.00 | 1.00 |
+| data-wipe | 21 | 0 | 0 | 1.00 | 1.00 |
 | dead-export | 9 | 0 | 0 | 1.00 | 1.00 |
 | debug-mode | 2 | 0 | 0 | 1.00 | 1.00 |
 | debug-route | 6 | 0 | 0 | 1.00 | 1.00 |
 | definer-search-path | 6 | 0 | 0 | 1.00 | 1.00 |
-| double-spend | 6 | 0 | 2 | 1.00 | 0.75 |
+| double-spend | 8 | 0 | 0 | 1.00 | 1.00 |
 | duplicate-function | 6 | 0 | 1 | 1.00 | 0.86 |
 | env-not-ignored | 4 | 0 | 0 | 1.00 | 1.00 |
-| error-leak | 3 | 0 | 1 | 1.00 | 0.75 |
+| error-leak | 4 | 0 | 0 | 1.00 | 1.00 |
 | exploited-package | 2 | 0 | 0 | 1.00 | 1.00 |
-| fake-success | 12 | 0 | 6 | 1.00 | 0.67 |
+| fake-success | 18 | 0 | 0 | 1.00 | 1.00 |
 | firebase-open | 9 | 0 | 0 | 1.00 | 1.00 |
 | frozen-default | 5 | 0 | 0 | 1.00 | 1.00 |
-| hardcoded-secret | 17 | 3 | 2 | 0.85 | 0.89 |
+| hardcoded-secret | 19 | 0 | 0 | 1.00 | 1.00 |
 | hidden-instructions | 9 | 0 | 0 | 1.00 | 1.00 |
-| hollow-test | 10 | 0 | 6 | 1.00 | 0.63 |
-| host-access | 1 | 0 | 2 | 1.00 | 0.33 |
+| hollow-test | 16 | 0 | 0 | 1.00 | 1.00 |
+| host-access | 3 | 0 | 0 | 1.00 | 1.00 |
 | insecure-cookie | 2 | 0 | 0 | 1.00 | 1.00 |
-| jwt-unverified | 2 | 1 | 0 | 0.67 | 1.00 |
-| known-login | 2 | 0 | 2 | 1.00 | 0.50 |
+| jwt-unverified | 2 | 0 | 0 | 1.00 | 1.00 |
+| known-login | 4 | 0 | 0 | 1.00 | 1.00 |
 | lost-async | 10 | 0 | 0 | 1.00 | 1.00 |
 | mass-assignment | 3 | 0 | 0 | 1.00 | 1.00 |
 | missing-export | 7 | 0 | 0 | 1.00 | 1.00 |
@@ -77,154 +77,70 @@ Targets for v1: precision ≥ 0.9 and recall ≥ 0.8 per rule family.
 | no-rate-limit | 7 | 0 | 0 | 1.00 | 1.00 |
 | null-ownership | 12 | 0 | 0 | 1.00 | 1.00 |
 | open-function | 7 | 0 | 0 | 1.00 | 1.00 |
-| open-port | 5 | 1 | 2 | 0.83 | 0.71 |
-| open-redirect | 8 | 2 | 0 | 0.80 | 1.00 |
+| open-port | 7 | 0 | 0 | 1.00 | 1.00 |
+| open-redirect | 8 | 0 | 0 | 1.00 | 1.00 |
 | open-trust | 6 | 0 | 0 | 1.00 | 1.00 |
-| path-traversal | 4 | 3 | 3 | 0.57 | 0.57 |
-| phantom-package | 9 | 1 | 0 | 0.90 | 1.00 |
+| path-traversal | 7 | 0 | 0 | 1.00 | 1.00 |
+| phantom-package | 9 | 0 | 0 | 1.00 | 1.00 |
 | policy-true | 12 | 0 | 0 | 1.00 | 1.00 |
 | project-served | 3 | 0 | 0 | 1.00 | 1.00 |
-| public-bucket | 12 | 0 | 4 | 1.00 | 0.75 |
+| public-bucket | 16 | 0 | 0 | 1.00 | 1.00 |
 | public-secret | 9 | 0 | 0 | 1.00 | 1.00 |
 | rls-off | 7 | 0 | 0 | 1.00 | 1.00 |
 | secret-in-image | 3 | 0 | 0 | 1.00 | 1.00 |
 | self-promote | 7 | 0 | 0 | 1.00 | 1.00 |
-| self-trigger-loop | 0 | 0 | 4 | n/a | 0.00 |
+| self-trigger-loop | 4 | 0 | 0 | 1.00 | 1.00 |
 | service-role-client | 4 | 0 | 0 | 1.00 | 1.00 |
 | sql-injection | 9 | 0 | 0 | 1.00 | 1.00 |
-| ssrf | 4 | 0 | 2 | 1.00 | 0.67 |
+| ssrf | 6 | 0 | 0 | 1.00 | 1.00 |
 | stub-left-in | 11 | 0 | 0 | 1.00 | 1.00 |
 | tls-off | 2 | 0 | 0 | 1.00 | 1.00 |
-| trusted-caller | 0 | 0 | 4 | n/a | 0.00 |
+| trusted-caller | 5 | 0 | 0 | 1.00 | 1.00 |
 | unmetered-ai | 17 | 0 | 0 | 1.00 | 1.00 |
 | unsafe-eval | 3 | 0 | 0 | 1.00 | 1.00 |
 | view-bypass | 4 | 0 | 0 | 1.00 | 1.00 |
 | weak-crypto | 3 | 0 | 0 | 1.00 | 1.00 |
 | webhook-unverified | 11 | 0 | 0 | 1.00 | 1.00 |
-| xss | 6 | 0 | 1 | 1.00 | 0.86 |
+| xss | 7 | 0 | 0 | 1.00 | 1.00 |
 
 ## Apps
 
 | App | Planted | Reported | Matched | Scan time |
 |---|---|---|---|---|
-| booking-next-supabase | 11 | 11 | 11 | 602 ms |
-| community-forum-supabase | 11 | 11 | 11 | 145 ms |
-| django-or-flask-clinic-ai | 16 | 12 | 12 | 231 ms |
-| django-rest-tutoring | 17 | 12 | 12 | 148 ms |
-| expo-firebase-delivery | 18 | 18 | 18 | 155 ms |
-| express-aws-logistics | 29 | 18 | 15 | 312 ms |
-| express-firebase-homerepair | 18 | 18 | 18 | 174 ms |
-| express-helpdesk | 12 | 12 | 12 | 165 ms |
-| express-mongo-events | 12 | 12 | 12 | 91 ms |
-| express-pg-api | 12 | 12 | 12 | 90 ms |
-| express-prisma-booking | 22 | 22 | 22 | 79 ms |
-| fastapi-ai-tutor | 14 | 10 | 10 | 124 ms |
-| fastapi-azure-carehome | 29 | 20 | 14 | 273 ms |
-| fastapi-notes | 8 | 8 | 8 | 24 ms |
-| fastapi-shop | 12 | 11 | 11 | 89 ms |
-| fastapi-supabase-gym | 12 | 12 | 12 | 86 ms |
-| flask-clinic | 12 | 12 | 12 | 81 ms |
-| flask-reports | 13 | 13 | 13 | 553 ms |
-| next-content-studio | 12 | 12 | 12 | 123 ms |
-| next-drizzle-invoices | 11 | 11 | 11 | 119 ms |
-| next-gcp-language-school | 29 | 23 | 18 | 286 ms |
-| next-pages-courses | 11 | 11 | 11 | 146 ms |
-| next-prisma-teams | 11 | 11 | 11 | 141 ms |
-| next-supabase-aistudio | 16 | 16 | 16 | 120 ms |
-| next-supabase-coach | 18 | 18 | 18 | 141 ms |
-| next-supabase-fitclub | 18 | 18 | 18 | 168 ms |
-| next-supabase-petcare | 12 | 12 | 12 | 118 ms |
-| next-supabase-shop | 17 | 17 | 17 | 52 ms |
-| react-firebase-marketplace | 16 | 16 | 16 | 76 ms |
-| vite-serverless-eventhall | 29 | 24 | 18 | 343 ms |
-| vite-supabase-crm | 12 | 12 | 12 | 96 ms |
+| booking-next-supabase | 11 | 11 | 11 | 664 ms |
+| community-forum-supabase | 11 | 11 | 11 | 142 ms |
+| django-or-flask-clinic-ai | 16 | 16 | 16 | 240 ms |
+| django-rest-tutoring | 17 | 17 | 17 | 179 ms |
+| expo-firebase-delivery | 18 | 18 | 18 | 165 ms |
+| express-aws-logistics | 29 | 29 | 29 | 495 ms |
+| express-firebase-homerepair | 18 | 18 | 18 | 186 ms |
+| express-helpdesk | 12 | 12 | 12 | 160 ms |
+| express-mongo-events | 12 | 12 | 12 | 119 ms |
+| express-pg-api | 12 | 12 | 12 | 108 ms |
+| express-prisma-booking | 22 | 22 | 22 | 118 ms |
+| fastapi-ai-tutor | 14 | 14 | 14 | 111 ms |
+| fastapi-azure-carehome | 29 | 29 | 29 | 390 ms |
+| fastapi-notes | 8 | 8 | 8 | 30 ms |
+| fastapi-shop | 12 | 11 | 11 | 112 ms |
+| fastapi-supabase-gym | 12 | 12 | 12 | 116 ms |
+| flask-clinic | 12 | 12 | 12 | 125 ms |
+| flask-reports | 13 | 13 | 13 | 146 ms |
+| next-content-studio | 12 | 12 | 12 | 110 ms |
+| next-drizzle-invoices | 11 | 11 | 11 | 116 ms |
+| next-gcp-language-school | 29 | 29 | 29 | 405 ms |
+| next-pages-courses | 11 | 11 | 11 | 927 ms |
+| next-prisma-teams | 11 | 11 | 11 | 648 ms |
+| next-supabase-aistudio | 16 | 16 | 16 | 365 ms |
+| next-supabase-coach | 18 | 18 | 18 | 120 ms |
+| next-supabase-fitclub | 18 | 18 | 18 | 134 ms |
+| next-supabase-petcare | 12 | 12 | 12 | 102 ms |
+| next-supabase-shop | 17 | 17 | 17 | 55 ms |
+| react-firebase-marketplace | 16 | 16 | 16 | 74 ms |
+| vite-serverless-eventhall | 30 | 30 | 30 | 495 ms |
+| vite-supabase-crm | 12 | 12 | 12 | 157 ms |
 
 ## Misses and extra findings
 
 ```
-missed  django-or-flask-clinic-ai: fake-success at clinic/routes/records.py:19
-missed  django-or-flask-clinic-ai: fake-success at clinic/routes/reception.py:40
-missed  django-or-flask-clinic-ai: hollow-test at tests/test_billing.py:75
-missed  django-or-flask-clinic-ai: hollow-test at tests/test_assistant.py:22
-missed  django-rest-tutoring: fake-success at tutoring/billing_views.py:52
-missed  django-rest-tutoring: fake-success at tutoring/billing_views.py:101
-missed  django-rest-tutoring: hollow-test at tests/test_lessons.py:31
-missed  django-rest-tutoring: hollow-test at tests/test_billing.py:22
-missed  django-rest-tutoring: public-bucket at tutoring/storage.py:23
-missed  express-aws-logistics: data-wipe at .github/workflows/deploy.yml:56
-missed  express-aws-logistics: host-access at docker-compose.prod.yml:44
-missed  express-aws-logistics: public-bucket at infra/s3.tf:70
-missed  express-aws-logistics: self-trigger-loop at lambdas/proof-thumbnails/index.mjs:21
-missed  express-aws-logistics: browser-only-admin at public/dispatch.js:65
-missed  express-aws-logistics: data-wipe at scripts/backup-db.sh:15
-missed  express-aws-logistics: xss at src/admin/pages.ts:82
-missed  express-aws-logistics: crossed-visitors at src/routes/account.ts:33
-missed  express-aws-logistics: trusted-caller at src/routes/account.ts:68
-missed  express-aws-logistics: code-in-answer at src/routes/auth.ts:55
-missed  express-aws-logistics: auth-missing at src/routes/depots.ts:41
-missed  express-aws-logistics: path-traversal at src/routes/documents.ts:25
-missed  express-aws-logistics: trusted-caller at src/routes/partner.ts:12
-missed  express-aws-logistics: double-spend at src/services/vouchers.ts:29
-extra   express-aws-logistics: path-traversal at src/services/documents.ts:19 (The visitor decides which stored file this is (key). Whoever sends the name of someone else's file replaces it.)
-extra   express-aws-logistics: open-redirect at src/admin/routes.ts:30 (The redirect to next only checks for a leading "/", but "//evil.com" also starts with "/" and leaves your site.)
-extra   express-aws-logistics: open-port at docker-compose.yml:10 (If this file ever runs on a server, `postgres` is open to the whole internet: Docker opens its ports past the server’s own firewall (ufw).)
-missed  fastapi-ai-tutor: fake-success at app/services/ai.py:34
-missed  fastapi-ai-tutor: fake-success at app/routers/billing.py:101
-missed  fastapi-ai-tutor: hollow-test at tests/test_billing.py:24
-missed  fastapi-ai-tutor: hollow-test at tests/test_lessons.py:13
-missed  fastapi-azure-carehome: data-wipe at .github/workflows/deploy.yml:47
-missed  fastapi-azure-carehome: trusted-caller at app/deps.py:48
-missed  fastapi-azure-carehome: error-leak at app/main.py:61
-missed  fastapi-azure-carehome: code-in-answer at app/routers/auth.py:62
-missed  fastapi-azure-carehome: crossed-visitors at app/routers/family.py:58
-missed  fastapi-azure-carehome: code-in-answer at app/routers/residents.py:148
-missed  fastapi-azure-carehome: crossed-visitors at app/staff_area/context.py:25
-missed  fastapi-azure-carehome: browser-only-admin at app/templates/manage.html:31
-missed  fastapi-azure-carehome: self-trigger-loop at functions/function_app.py:34
-missed  fastapi-azure-carehome: auth-missing at functions/function_app.py:49
-missed  fastapi-azure-carehome: open-port at infra/main.bicep:88
-missed  fastapi-azure-carehome: hardcoded-secret at infra/modules/functions.bicep:52
-missed  fastapi-azure-carehome: public-bucket at infra/modules/storage.bicep:7
-missed  fastapi-azure-carehome: host-access at k8s/cluster.yaml:79
-missed  fastapi-azure-carehome: data-wipe at scripts/database.sh:34
-extra   fastapi-azure-carehome: auth-missing at app/routers/auth.py:26 (Admin route POST /api/auth/staff/forgot has no authentication check.)
-extra   fastapi-azure-carehome: auth-missing at app/staff_area/routes.py:24 (Admin route GET /staff/login has no authentication check.)
-extra   fastapi-azure-carehome: auth-missing at functions/function_app.py:68 (/api/door/arrivals changes data but never checks who is calling. Strangers can reach it: its access level is ANONYMOUS.)
-extra   fastapi-azure-carehome: auth-missing at app/routers/partners.py:24 (GET /api/homes returns people's data to anyone who asks.)
-extra   fastapi-azure-carehome: hardcoded-secret at scripts/seed_dev.py:12 (Hardcoded value of DEMO_PASSWORD.)
-extra   fastapi-azure-carehome: phantom-package at app/security.py:6 (Package "argon2" is imported but not declared in requirements.txt / pyproject.toml.)
 missed  fastapi-shop: duplicate-function at app/routers/cart.py:12
-missed  next-gcp-language-school: auth-missing at functions/certificates/src/index.ts:20
-missed  next-gcp-language-school: self-trigger-loop at functions/certificates/src/index.ts:39
-missed  next-gcp-language-school: open-port at infra/variables.tf:35
-missed  next-gcp-language-school: path-traversal at src/app/api/files/route.ts:15
-missed  next-gcp-language-school: trusted-caller at src/app/api/reports/export/route.ts:14
-missed  next-gcp-language-school: browser-login at src/app/lessons/[id]/teacher-notes.tsx:15
-missed  next-gcp-language-school: known-login at src/lib/invite-token.ts:4
-missed  next-gcp-language-school: public-bucket at src/lib/storage.ts:29
-missed  next-gcp-language-school: ssrf at src/services/calendar.ts:25
-missed  next-gcp-language-school: double-spend at src/services/certificates.ts:23
-missed  next-gcp-language-school: crossed-visitors at src/services/students.ts:8
-extra   next-gcp-language-school: hardcoded-secret at infra/database.tf:72 (Hardcoded Database URL with password.)
-extra   next-gcp-language-school: auth-missing at src/app/api/corporate/enrolments/route.ts:8 (POST /api/corporate/enrolments changes data but never checks who is calling.)
-extra   next-gcp-language-school: jwt-unverified at src/lib/invite-token.ts:22 (The token is taken apart by hand and its signature is never checked, so anyone can write their own.)
-extra   next-gcp-language-school: path-traversal at functions/certificates/src/index.ts:28 (The visitor decides which stored file this is (`${text.code}.pdf`). Whoever sends the name of someone else's file replaces it.)
-extra   next-gcp-language-school: hardcoded-secret at prisma/seed.ts:5 (Hardcoded value of DEMO_PASSWORD.)
-missed  vite-serverless-eventhall: path-traversal at api/src/handlers/documents.ts:61
-missed  vite-serverless-eventhall: auth-missing at api/src/handlers/eventStatus.ts:12
-missed  vite-serverless-eventhall: auth-missing at api/src/handlers/guestList.ts:6
-missed  vite-serverless-eventhall: ssrf at api/src/handlers/mailer.ts:26
-missed  vite-serverless-eventhall: crossed-visitors at api/src/handlers/orders.ts:40
-missed  vite-serverless-eventhall: self-trigger-loop at api/src/handlers/posters.ts:28
-missed  vite-serverless-eventhall: known-login at api/src/services/lookups.ts:10
-missed  vite-serverless-eventhall: hardcoded-secret at boxoffice/ecosystem.config.cjs:18
-missed  vite-serverless-eventhall: data-wipe at scripts/backup-boxoffice.sh:13
-missed  vite-serverless-eventhall: browser-only-admin at web/src/components/AdminGate.tsx:8
-missed  vite-serverless-eventhall: browser-login at web/src/pages/DoorPage.tsx:35
-extra   vite-serverless-eventhall: auth-missing at boxoffice/src/routes/reports.js:35 (POST /reports/days/:day/close changes data but never checks who is calling.)
-extra   vite-serverless-eventhall: auth-missing at boxoffice/src/routes/session.js:54 (DELETE /session changes data but never checks who is calling.)
-extra   vite-serverless-eventhall: auth-missing at boxoffice/src/routes/session.js:78 (POST /password/reset changes data but never checks who is calling.)
-extra   vite-serverless-eventhall: auth-missing at boxoffice/src/routes/session.js:94 (POST /clerks changes data but never checks who is calling.)
-extra   vite-serverless-eventhall: path-traversal at boxoffice/src/routes/reports.js:42 (The path path.join(config.reportDir, `${day}.csv`) includes a request value, so "../" in it reaches files outside the folder you meant (for example .env).)
-extra   vite-serverless-eventhall: open-redirect at web/src/pages/SignInPage.tsx:32 (Redirects to pageAfterSignIn(params.get("next")), which comes straight from the request, so a link to your site can send people anywhere.)
 ```

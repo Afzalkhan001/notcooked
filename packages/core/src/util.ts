@@ -115,3 +115,6 @@ export function inlineScripts(html: string): string {
 export function isBundle(f: { size: number; lines: number }): boolean {
   return f.size > 1_000_000 || (f.size > 20_000 && f.size / Math.max(1, f.lines) > 500);
 }
+
+/** The text with plain line ends. Git on Windows saves files with CRLF, and every rule looks for `\n`. */
+export const plainText = (text: string): string => (text.includes('\r') ? text.replace(/\r\n/g, '\n') : text).replace(/^\uFEFF/, '');

@@ -70,6 +70,48 @@ def ok(token):
     return jwt.decode(token, KEY, algorithms=["HS256"])
 `,
     }));
+
+  it('sees the signature checked further on, by hand or in a helper', () =>
+    checkMarked('jwt-unverified', {
+      'src/links.ts': `
+import { createHmac, timingSafeEqual } from 'node:crypto';
+const seal = (text: string) => createHmac('sha256', process.env.LINK_KEY!).update(text).digest();
+export function readLink(token: string) {
+  const [body, mark] = token.split('.');
+  if (!timingSafeEqual(Buffer.from(mark, 'base64url'), seal(body))) return null;
+  return JSON.parse(Buffer.from(body, 'base64url').toString());
+}
+export function readLinkByText(token: string) {
+  const [body, mark] = token.split('.');
+  if (mark !== seal(body).toString('hex')) throw new Error('This link is wrong');
+  return JSON.parse(Buffer.from(token.split('.')[0], 'base64url').toString());
+}
+export async function readSession(token: string) {
+  const [head, body, mark] = token.split('.');
+  if (!(await crypto.subtle.verify('HMAC', key, bytes(mark), bytes(head + '.' + body)))) return null;
+  return JSON.parse(atob(body));
+}
+// A key and a function that signs are in this file, and nobody asks them.
+export function readQuickly(token: string) {
+  const [body] = token.split('.');
+  return JSON.parse(Buffer.from(body, 'base64url').toString()); // BUG
+}
+`,
+      'links.py': `
+import base64, hashlib, hmac, json
+
+def seal(text):
+    return hmac.new(KEY, text.encode(), hashlib.sha256).hexdigest()
+
+def read_link(token):
+    if not secrets_match(seal(token.split(".")[0]), token.split(".")[2]):
+        return None
+    return json.loads(base64.urlsafe_b64decode(token.split(".")[1]))
+
+def read_quickly(token):
+    return json.loads(base64.urlsafe_b64decode(token.split(".")[1]))  # BUG
+`,
+    }));
 });
 
 describe('tls-off', () => {
@@ -209,6 +251,148 @@ def ok():
         work()
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
+`,
+    }));
+
+  it('finds them in handlers that the framework calls with the error', () =>
+    checkMarked('error-leak', {
+      'flask_app.py': `
+from flask import Flask, jsonify
+app = Flask(__name__)
+
+@app.errorhandler(Exception)
+def on_failure(problem):
+    return jsonify({"error": str(problem)}), 500  # BUG
+
+@app.errorhandler(404)
+def missing(problem):
+    return jsonify({"error": str(problem)}), 404
+
+@app.errorhandler(OrderError)
+def refused(problem):
+    return jsonify({"error": str(problem)}), 500
+`,
+      'api/errors.py': `
+import logging
+from fastapi import status
+from fastapi.responses import JSONResponse
+
+async def broken_row(request, exc):
+    logging.error("row", exc_info=exc)
+    return JSONResponse(status_code=status.HTTP_409_CONFLICT, content={"detail": f"Not saved: {exc.orig}"})  # BUG
+
+async def unknown(request, exc):
+    logging.error(str(exc))
+    return JSONResponse(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, content={"detail": "Not saved"})
+
+async def refused(request, exc):
+    return JSONResponse(status_code=403, content={"detail": str(exc)})
+
+def setup(app):
+    app.add_exception_handler(IntegrityError, broken_row)
+    app.add_exception_handler(Exception, unknown)
+    app.add_exception_handler(Refused, refused)
+`,
+      'shop/middleware.py': `
+from django.http import JsonResponse
+
+class Errors:
+    def process_exception(self, request, exception):
+        return JsonResponse({"error": "Failed: %s" % exception}, status=500)  # BUG
+
+class Quiet:
+    def process_exception(self, request, exception):
+        if settings.DEBUG:
+            return JsonResponse({"error": repr(exception)}, status=500)
+        return JsonResponse({"error": "Something went wrong"}, status=500)
+`,
+      'src/hono.ts': `
+import { Hono } from 'hono';
+const app = new Hono();
+app.onError((problem, c) => {
+  console.error(problem);
+  return c.json({ error: problem.message }, 500); // BUG
+});
+`,
+      'src/fastify.ts': `
+const server = fastify();
+server.setErrorHandler(function (problem, request, reply) {
+  reply.status(500).send({ error: problem.message }); // BUG
+});
+server.setErrorHandler((problem, request, reply) => {
+  request.log.error(problem);
+  reply.status(500).send({ error: 'Something went wrong' });
+});
+`,
+    }));
+
+  it('accepts code that only looks into the error and answers with words of its own', () =>
+    checkMarked('error-leak', {
+      'app.py': `
+@app.exception_handler(IntegrityError)
+async def taken(request, exc):
+    field = "email" if "email" in str(exc.orig) else "name"
+    return JSONResponse({"detail": f"This {field} is already in use."}, status_code=409)
+
+@app.exception_handler(OperationalError)
+async def busy(request, exc):
+    return JSONResponse({"busy": "timeout" in str(exc)}, status_code=503)
+
+@app.exception_handler(DatabaseError)
+async def told(request, exc):
+    reason = "busy" if "timeout" in str(exc) else str(exc)
+    return JSONResponse({"detail": reason}, status_code=500)  # BUG
+
+@app.exception_handler(ProgrammingError)
+async def shown(request, exc):
+    return JSONResponse({"detail": str(exc) if request.app.state.verbose else "Failed"}, status_code=500)  # BUG
+`,
+      'src/express.js': `
+app.get('/a', async (req, res) => {
+  try { res.json(await load()); } catch (err) {
+    res.status(500).json({ error: err.message.includes('timeout') ? 'Too slow, try again' : 'Something went wrong' });
+  }
+});
+app.get('/b', async (req, res) => {
+  try { res.json(await load()); } catch (err) {
+    res.status(500).json({ error: /timeout/.test(err.message) ? 'Too slow, try again' : 'Something went wrong' });
+  }
+});
+app.get('/c', async (req, res) => {
+  try { res.json(await load()); } catch (err) {
+    res.status(500).json({ error: err.message.includes('timeout') ? 'Too slow, try again' : err.message }); // BUG
+  }
+});
+`,
+    }));
+
+  it('finds the text of a database error also in answers that blame the caller', () =>
+    checkMarked('error-leak', {
+      'app.py': `
+from sqlalchemy.exc import IntegrityError
+from fastapi import HTTPException
+
+def add(db, row):
+    try:
+        db.add(row)
+        db.commit()
+    except IntegrityError as e:
+        raise HTTPException(status_code=400, detail=str(e))  # BUG
+
+def add_quietly(db, row):
+    try:
+        db.add(row)
+        db.commit()
+    except IntegrityError as e:
+        log.warning("double row: %s", e)
+        raise HTTPException(status_code=409, detail="This name is taken")
+
+def add_text(db, row):
+    try:
+        db.add(row)
+    except DatabaseError as e:
+        reason = f"Could not save: {e}"
+        return JSONResponse({"detail": reason}, status_code=HTTPStatus.INTERNAL_SERVER_ERROR)  # BUG
 `,
     }));
 });

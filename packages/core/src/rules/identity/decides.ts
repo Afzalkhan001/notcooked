@@ -7,14 +7,17 @@ import { inString } from '../injection.js';
 import { insideDevBlock } from '../mounts.js';
 import { flowOf, type Unit } from '../taint.js';
 import { assigned, callsOf, esc } from './journey.js';
-import { aboutPower, type Claim, claimOf, clauseOf, MEMBER, named, PEOPLE_TABLE, plain, POWER, readClaims, type Said, SETS_SLOT, splitLogic } from './claims.js';
+import { aboutPower, type Claim, claimOf, clauseOf, MEMBER, named, plain, POWER, readClaims, type Said, SETS_SLOT, splitLogic } from './claims.js';
 import { answersOf, DEV } from './codes.js';
+import { PEOPLE_TABLE, PERSON } from './words.js';
 
 export interface Use {
   claim: Claim;
   /** `skips`: it switches off a check that is otherwise there. `token`: a sign-in token is made for that id. */
   how: 'access' | 'owner' | 'identity' | 'skips' | 'token';
   change: boolean;
+  /** Only the role is the word of the caller. `seen`: the code checks who is signed in. `unseen`: that may happen somewhere else. */
+  account?: 'seen' | 'unseen';
 }
 
 interface Test {
@@ -71,7 +74,7 @@ const REFUSES = /\b40[13]\b|unauthori[sz]ed|forbidden|not allowed|access denied|
 const TURNS_BACK = /\bredirect\s*\(|\brewrite\s*\(|notFound\s*\(|\b404\b|\bthrow\b|\braise\b|\babort\s*\(/;
 /** `400 Role not allowed`: the form was filled in wrong. */
 const WRONG_INPUT = /\b(?:400|422)\b/;
-const refuses = (block: string, wide: boolean) => (REFUSES.test(block.slice(0, 600)) && (!WRONG_INPUT.test(block.slice(0, 600)) || /\b40[13]\b/.test(block.slice(0, 600)))) || (wide && TURNS_BACK.test(block.slice(0, 600)) && !/\b400\b|\b422\b|required|missing|invalid/i.test(block.slice(0, 600)));
+export const refuses = (block: string, wide: boolean) => (REFUSES.test(block.slice(0, 600)) && (!WRONG_INPUT.test(block.slice(0, 600)) || /\b40[13]\b/.test(block.slice(0, 600)))) || (wide && TURNS_BACK.test(block.slice(0, 600)) && !/\b400\b|\b422\b|required|missing|invalid/i.test(block.slice(0, 600)));
 export const DATA = /\.\s*(?:find\w*|select\w*|insert\w*|update\w*|delete\w*|create\w*|upsert|query|execute|aggregate|count|raw|from|save|remove|destroy|rpc|scalars?|objects|all|commit)\b\s*(?:<[^<>()]*>)?[(.`]|\bsql\s*`/;
 const LETS_THROUGH = /\bnext\s*\(\s*\)|\.next\s*\(/;
 const ANSWERS_DATA = /(?:\bjson|\bsend|\breturn)\b[^\n]*\bawait\b|\breturn\b[^\n]*\.(?:all|first|fetchall)\(/;
@@ -170,7 +173,9 @@ function choices(graph: ProjectGraph, s: Said): Use[] {
   return out;
 }
 
-const OWNER = String.raw`\w*?(?:user|owner|author|creator|account|customer|member|employee|org|organi[sz]ation|tenant|workspace|company|team|patient|student|profile|recipient|sender|receiver|buyer|seller|client|driver|assignee|requester|participant)_?(?:id|uuid|email)|uid|user|owner|tenant|created_?by|assigned_?to|email|username`;
+const OWNER = String.raw`\w*?(?:${PERSON}|author|creator|org|organi[sz]ation|tenant|workspace|company|team|profile|recipient|sender|receiver|client|assignee|participant)_?(?:id|uuid|email)|uid|user|owner|tenant|created_?by|assigned_?to|email|username`;
+/** The table or model whose rows are people or companies. */
+const USER_ROW = new RegExp(`(?:${PERSON}|profile|tenant|org\\w*|workspace|compan\\w+|team)s?\\b`, 'i');
 const WRAPPED = /(?:\bnew\s+)?(?:String|Number|parseInt|BigInt|int|str|UUID|(?:\w+\.)*ObjectId|toObjectId)\(\s*$/;
 /** Things a stranger should not see. A page with the posts of one author is none of them. */
 const PRIVATE = /order(?!_?by)|invoice|payment|message|conversation|\bchats?\b|notification|address|billing|subscription|transaction|balance|wallet|payout|salar|payroll|medical|prescription|appointment|booking|reservation|document|\bfiles?\b|\bnotes?\b|\btasks?\b|todo|expense|budget|setting|preference|\bcarts?\b|\btickets?\b|\bleads?\b|contact|report|token|api_?key|secret|\busage\b|credit|histor|draft|journal|diary|health|statement|employee|customer/i;
@@ -178,7 +183,7 @@ const OPEN_ROWS = /\bpublished\b|\bis_?public\b|\bvisibility\b|['"](?:published|
 const SERVICE_KEY = /SERVICE_ROLE|service_role|SUPABASE_SECRET|sb_secret|supabase_?admin|admin_?(?:supabase|client)|createAdmin/i;
 
 /** The call around a position: `findMany` for the id in `db.order.findMany({ where: { userId } })`. */
-function callAround(text: string, at: number): { name: string; open: number } | undefined {
+export function callAround(text: string, at: number): { name: string; open: number } | undefined {
   let depth = 0;
   for (let i = at - 1; i >= Math.max(0, at - 1500); i--) {
     const c = text[i]!;
@@ -191,7 +196,7 @@ function callAround(text: string, at: number): { name: string; open: number } | 
   return undefined;
 }
 
-const FILTERS = /^(?:find\w*|count\w*|aggregate|groupBy|select|where|match|filter\w*|first|one|get|all|update\w*|delete\w*|destroy|remove|upsert|replace\w*|create\w*|insert\w*|values|\w*Where)$/i;
+const FILTERS = /^(?:(?:Get|Query|Update|Delete|Put)(?:Item)?Command|(?:get|query|update|delete|put)_?items?|find\w*|count\w*|aggregate|groupBy|select|where|match|filter\w*|first|one|get|all|update\w*|delete\w*|destroy|remove|upsert|replace\w*|create\w*|insert\w*|values|\w*Where)$/i;
 /** `{ courierId }`, `tutor_id=x_user_id`: a header named the caller, so whatever the column is called, it holds a person. */
 function anyId(left: string, right: string, bound: string): string | undefined {
   return /(?:^|[{,(\s])["']?(\w+_id|\w*[a-z]I[dD])["']?\s*(?::|(?<![=!<>])=(?!=))\s*$/.exec(left)?.[1] ?? (/[{,]\s*$/.test(left) && /^\s*[,}]/.test(right) && /^(?:\w+_id|\w*[a-z]I[dD])$/.test(bound) ? bound : undefined);
@@ -214,13 +219,14 @@ function ownerUse(s: Said, from: number, to: number, claim: Claim, bound: string
   const sent = claim.via === 'header' || claim.via === 'cookie';
   const around = callAround(t, a);
   const method = around?.name.split('.').pop() ?? '';
-  const userRow = /(?:user|account|member|profile|customer|employee|tenant|org\w*|workspace|compan\w+|team)s?\b/i;
-  const changes = (m: string) => /^(?:update|delete|destroy|remove|upsert|findOneAnd|findByIdAnd|replace|increment)/i.test(m) || /\.\s*(?:update|delete|upsert)\w*\s*\(/.test(stmt) || /\bdelete\s+from\b|\bupdate\s+\w+\s+set\b/i.test(stmt);
+  const changes = (m: string) => /^(?:update|delete|destroy|remove|upsert|put|findOneAnd|findByIdAnd|replace|increment)/i.test(m) || /\.\s*(?:update|delete|upsert)\w*\s*\(/.test(stmt) || /\bdelete\s+from\b|\bupdate\s+\w+\s+set\b/i.test(stmt);
 
+  // `where user_id = ${userId}` in the text of a query, before it is taken for the object `{ userId }`
+  if (new RegExp(`\\b(?:${OWNER})["\`]?\\s*=\\s*['"]?${s.u.lang === 'js' ? '\\$' : ''}\\{\\s*$`, 'i').test(left) && /^\s*\}/.test(right)) return { change: changes(''), stmt };
   const listed = FILTERS.test(method);
-  const key = new RegExp(`(?:^|[{,(\\s])["']?(${OWNER}|_?id)["']?\\s*(?::|(?<![=!<>])=(?!=))\\s*$`, 'i').exec(left)?.[1] ?? (/[{,]\s*$/.test(left) && /^\s*[,}]/.test(right) && new RegExp(`^(?:${OWNER})$`, 'i').test(bound) ? bound : undefined) ?? (sent && claim.what === 'id' && listed ? anyId(left, right, bound) : undefined);
+  const key = new RegExp(`(?:^|[{,(\\s])["']?:?(${OWNER}|_?id)["']?\\s*(?::|(?<![=!<>])=(?!=))\\s*$`, 'i').exec(left)?.[1] ?? (/[{,]\s*$/.test(left) && /^\s*[,}]/.test(right) && new RegExp(`^(?:${OWNER})$`, 'i').test(bound) ? bound : undefined) ?? (sent && claim.what === 'id' && listed ? anyId(left, right, bound) : undefined);
   if (key && around) {
-    if (/^_?id$/i.test(key) && !userRow.test(around.name.replace(/\.\w+$/, '')) && !userRow.test(left.slice(-80))) return undefined;
+    if (/^_?id$/i.test(key) && !USER_ROW.test(around.name.replace(/\.\w+$/, '')) && !USER_ROW.test(left.slice(-80))) return undefined;
     if (!listed) return undefined;
     // Not in the filter, but in the row that is written.
     const added = /^(?:create|insert|values)/i.test(method) || /\b(?:data|create|\$set)\s*:\s*\{[^{}]*$/.test(t.slice(around.open, a));
@@ -232,14 +238,15 @@ function ownerUse(s: Said, from: number, to: number, claim: Claim, bound: string
     const used = holder && new RegExp(`\\.\\s*(find\\w*|count\\w*|update\\w*|delete\\w*|aggregate)\\s*\\([^;]*?(?<![\\w$.])${esc(holder)}(?![\\w$])`).exec(t.slice(b));
     return used ? { change: changes(used[1]!), stmt: stmt + used[0] } : undefined;
   }
+  // DynamoDB and Firestore: `Key("user_id").eq(user_id)`, `db.collection('carts').doc(userId)`
+  if (new RegExp(`\\bKey\\(\\s*['"](?:${OWNER})['"]\\s*\\)\\s*\\.\\s*eq\\(\\s*$`, 'i').test(left) || (sent && claim.what === 'id' && /\bcollection\([^()]*\)\s*\.\s*doc(?:ument)?\(\s*$/.test(left))) return { change: /^\s*\)\s*\.\s*(?:set|update|delete|create)\b/.test(right), stmt };
   if (new RegExp(`(?:\\beq|\\bwhere|\\bfilter|\\bandWhere)\\s*\\(\\s*(?:['"](?:${OWNER})['"]|[\\w$.]+\\.(?:${OWNER}))\\s*,\\s*(?:['"]={1,3}['"]\\s*,\\s*)?$`, 'i').test(left)) return { change: changes(''), stmt };
   // `task.userId !== userId`, `Order.user_id == x_user_id`, `o["user_id"] == user_id`
   const compared = new RegExp(`[\\w$)\\]]\\s*[!?]*(?:\\.\\s*(?:${OWNER})|\\[\\s*['"](?:${OWNER})['"]\\s*\\])\\s*[!=]==?\\s*$`, 'i').test(left) || new RegExp(`^\\s*[!=]==?\\s*[\\w$.!?]+\\.(?:${OWNER})\\b`, 'i').test(right);
   // `User.id == x_user_id`, `eq(users.id, userId)`, `users.find((u) => u.id === userId)`
   const person = new RegExp(`(?<![\\w$])${PEOPLE_TABLE}\\s*\\.\\s*(?:id\\s*(?:==|,)|(?:find|filter|some)\\w*\\(\\s*\\(?\\s*\\w+[^()=]*\\)?\\s*=>\\s*\\w+\\.(?:id|_id)\\s*===?)\\s*$`, 'i').test(left);
   if (compared || person) return { change: changes(''), stmt };
-  if (new RegExp(`\\b(?:${OWNER})["\`]?\\s*=\\s*['"]?\\$?\\{\\s*$`, 'i').test(left)) return { change: changes(''), stmt };
-  if (/\.\s*(?:findById\w*|findByPk|get_or_404)\s*\(\s*$|\.\s*get\(\s*[A-Z]\w*\s*,\s*$|\.query\.get\(\s*$/.test(left) && userRow.test(left.slice(-80))) return { change: changes(method), stmt };
+  if (/\.\s*(?:findById\w*|findByPk|get_or_404)\s*\(\s*$|\.\s*get\(\s*[A-Z]\w*\s*,\s*$|\.query\.get\(\s*$/.test(left) && USER_ROW.test(left.slice(-80))) return { change: changes(method), stmt };
   // `query('select … where user_id = $1', [userId])`
   if (around && /^(?:query|execute|run|all|get|any|many|one|oneOrNone|fetch\w*|raw|\$queryRawUnsafe|text)$/.test(method)) {
     const args = insideParens(t, around.open);

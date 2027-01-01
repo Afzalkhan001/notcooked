@@ -4,6 +4,7 @@ import { closing, literals, withoutStrings } from '../expressions.js';
 import { inString } from '../injection.js';
 import { esc, functionAround, readTag, snake, valueAfter, valueBefore } from './reading.js';
 import { Browser } from './browser.js';
+import { filledProp, isOwn, markedValue, serverKnows } from './handed.js';
 import { askers } from './unlocked.js';
 
 /** Ends in a word for a password. `passwordType` and `passwordStatus` do not. */
@@ -27,19 +28,20 @@ function nameOf(expr: string): string {
       .replace(/^\(([\s\S]*)\)$/, '$1')
       .replace(/^await\s+/, '')
       .replace(/[!?]+$/, '')
+      .replace(/\s+as\s+\w+$/, '')
       .replace(/\s*\??\.\s*(?:value|current|target|trim|toString|toLowerCase|toUpperCase|normalize|join|val)\b(?:\s*\((?:[^()]|\([^()]*\))*\))?$/, '')
       .trim();
     const inner = /^(?:String|Number|parseInt|btoa|encodeURIComponent|md5|CryptoJS\s*\.\s*\w+|[\w$.]*(?:[hH]ash|[sS][hH][aA]|[dD]igest)\w*)\s*\(([\s\S]*)\)$/.exec(e);
     if (inner) e = firstArg(inner[1]!).trim();
     if (e === before) break;
   }
-  const looked = /(?:getElementById|querySelector|getElementsByName|\$|jQuery|\bget|getValues|watch)\s*\(\s*(['"`])[#.]?(?:input)?\[?(?:name=|id=|type=)?['"]?([\w-]+)['"]?\]?[^'"`]*\1\s*\)(?:\s*\[\s*\d+\s*\])?$/.exec(e);
+  const looked = /(?:getElementById|querySelector|getElementsByName|\$|jQuery|\bget|getValues|watch)\s*(?:<\w+>\s*)?\(\s*(['"`])[#.]?(?:input)?\[?(?:name=|id=|type=)?['"]?([\w-]+)['"]?\]?[^'"`]*\1\s*\)(?:\s*\[\s*\d+\s*\])?$/.exec(e);
   return looked?.[2] ?? /([A-Za-z_$][\w$]*)\s*(?:\[\s*\d+\s*\])?$/.exec(e)?.[1] ?? '';
 }
 
 export interface Known {
-  /** `code`: written in the code. `public`: a variable that is copied into it. `rows`: sent to the page first. */
-  how: 'code' | 'public' | 'rows';
+  /** `code`: written in the code. `public`: a variable that is copied into it. `rows`: asked for by the page. `given`: came along with the page. */
+  how: 'code' | 'public' | 'rows' | 'given';
   /** What it is called there. Never its value. */
   name: string;
   file: string;
@@ -94,9 +96,26 @@ function publicSetting(b: Browser, file: string, expr: string): string | undefin
   return /^useRuntimeConfig\(\s*\)\s*\.\s*public\s*\.\s*(\w+)$/.exec(full)?.[1];
 }
 
+/** `a.trim().toLowerCase()` is still `a`. */
+const AS_TEXT = /(?:\s*!?\??\.\s*(?:trim|toString|toLowerCase|toUpperCase|normalize)\s*\(\s*(?:['"]\w*['"])?\s*\))+$/;
+
+/** A password in a prop or a data attribute, and a record in a prop that holds one. */
+function cameAlong(b: Browser, file: string, e: string, depth: number): Known | undefined {
+  const mark = markedValue(b, file, e);
+  if (mark) return !isPassName(mark.name) || (mark.served && (isOwn(mark.expr) || isJoinCode(mark.name, mark.expr))) ? undefined : { how: mark.served ? 'given' : 'code', name: mark.name, file: mark.file, at: mark.at };
+  const [, name, field] = /^(?:(?:this\s*\.\s*)?props\s*\.\s*)?([A-Za-z_$][\w$]*)(?:\s*!?\??\.\s*([\w$]+))?$/.exec(e) ?? [];
+  const filled = name && isPassName(field ?? name) ? filledProp(b, file, name) : undefined;
+  if (!filled) return undefined;
+  const expr = field ? `${filled.expr}.${field}` : filled.expr;
+  const seen = known(b, filled.file, expr, filled.at, depth + 1);
+  if (seen) return { ...seen, name: seen.name || (field ?? name!) };
+  const there = serverKnows(b, { ...filled, expr });
+  return there && !isJoinCode(there.name, there.from) ? { how: 'given', name: there.name, file: filled.file, at: filled.at } : undefined;
+}
+
 /** Is this the password that someone has to type, and can the visitor see it? */
 function known(b: Browser, file: string, expr: string, at: number, depth = 0): Known | undefined {
-  const e = expr.trim().replace(/^\(([\s\S]*)\)$/, '$1').replace(/!$/, '').trim();
+  const e = expr.trim().replace(AS_TEXT, '').replace(/^\(([\s\S]*)\)$/, '$1').replace(/!$/, '').trim();
   if (!e || depth > 4) return undefined;
   const env = PUBLIC_ENV.exec(e)?.[1] ?? publicSetting(b, file, e);
   if (env) return { how: 'public', name: env, file, at };
@@ -129,6 +148,8 @@ function known(b: Browser, file: string, expr: string, at: number, depth = 0): K
   // A table of settings: .select('value').eq('key', 'admin_password')
   const setting = root && field ? /\.\s*(?:eq|match)\s*\([^()]*['"]([\w-]+)['"]\s*\}?\s*\)/.exec(b.filledWith(file, root))?.[1] : undefined;
   if (setting && isPassName(setting) && b.sent(file, root!)) return { how: 'rows', name: setting, file, at };
+  const along = cameAlong(b, file, e, depth);
+  if (along) return along;
   const v = b.value(file, e);
   if (!v || v.text.trim() === e) return undefined;
   const inner = known(b, v.file, v.text, v.at, depth + 1);
@@ -143,7 +164,8 @@ function typedNames(b: Browser, file: string): Set<string> {
   let out = files.get(file);
   if (out) return out;
   files.set(file, (out = new Set()));
-  const raw = b.graph.read(file);
+  // The field of a plain page stands in the page, and its script in a file of its own.
+  const raw = [file, ...b.besides(file)].map((rel) => b.graph.read(rel)).join('\n');
   for (const m of raw.matchAll(/<(?:input|\w*Input\w*|TextField|Textbox)\b/g)) {
     const tag = readTag(raw, m.index + m[0].length).text;
     if (!/\btype\s*=\s*(?:["']password|\{[^}]*["']password)|\bsecureTextEntry\b/.test(tag)) continue;
@@ -175,12 +197,29 @@ function madeNames(b: Browser, file: string): { asked: Set<string>; hashed: Set<
   files.set(file, (out = { asked: new Set(), hashed: new Set() }));
   const text = b.text(file);
   if (/\bprompt\s*\(/.test(text)) for (const m of text.matchAll(new RegExp(`([\\w$]+)\\s*=\\s*(?:window\\s*\\.\\s*)?${ASKED.source}`, 'gi'))) out.asked.add(m[1]!);
-  // var p = document.getElementById('password').value
-  for (const m of text.matchAll(/(?<![\w$.])([\w$]+)\s*=(?![=>])\s*((?:[\w$.]+\s*\(\s*['"][^'"\n]{1,60}['"]\s*\)|[\w$.]+)\s*(?:\[\s*0\s*\]\s*)?\??\.\s*(?:value\b|val\s*\(\s*\))|[\w$.]+\s*\.\s*get\s*\(\s*['"][\w-]+['"]\s*\))/g)) {
+  // var p = document.getElementById('password').value, const p = (document.getElementById('password') as HTMLInputElement).value
+  for (const m of text.matchAll(/(?<![\w$.])([\w$]+)\s*=(?![=>])\s*(\(?(?:[\w$.]+\s*(?:<\w+>\s*)?\(\s*['"][^'"\n]{1,60}['"]\s*\)|[\w$.]+)(?:\s*\[\s*0\s*\]|\s+as\s+\w+\s*\))?\s*[!?]?\.\s*(?:value\b|val\s*\(\s*\))|[\w$.]+\s*\.\s*get\s*\(\s*['"][\w-]+['"]\s*\))/g)) {
     const field = nameOf(m[2]!);
     if (isPassName(field) || typedNames(b, file).has(field)) out.asked.add(m[1]!);
   }
   for (const m of text.matchAll(/(?<![\w$.])(\w*(?:hash|digest|sha|hex|enc)\w*)\s*=(?![=>])[^;\n]{0,200}?(?:hash|sha|digest|md5|btoa|hex)[^;\n(]{0,80}\(/gi)) out.hashed.add(m[1]!);
+  if (HASHES.test(text)) for (const name of hashedFrom(text, [...out.asked, ...typedNames(b, file)])) out.hashed.add(name);
+  return out;
+}
+
+const HASHES = /\.\s*digest\s*\(|\b(?:sha_?\d*|md5|hash\w*|createHash|CryptoJS|bcrypt)\b/i;
+/** What becomes of a typed password: `bytes` of `typed`, `buffer` of `bytes`, and `sum`, the hash that is compared. */
+function hashedFrom(text: string, typed: string[]): Set<string> {
+  const from = new Set(typed);
+  const out = new Set<string>();
+  if (!from.size) return out;
+  const steps = [...text.matchAll(/(?<![\w$.])([\w$]+)\s*=(?![=>])\s*([^;\n]{1,300})/g)].filter((m) => /\(/.test(m[2]!) && /encode|digest|sha|md5|hash|hex|Uint8Array|btoa/i.test(m[2]!));
+  for (let i = 0; i < 4; i++)
+    for (const m of steps)
+      if (!out.has(m[1]!) && [...m[2]!.matchAll(/(?<![\w$.'"])[A-Za-z_$][\w$]*/g)].some((w) => from.has(w[0]))) {
+        from.add(m[1]!);
+        out.add(m[1]!);
+      }
   return out;
 }
 
@@ -243,19 +282,20 @@ export function* comparisons(b: Browser, file: string): Generator<Comparison> {
     const to = valueAfter(text, m.index + m[0].length);
     const left = text.slice(from, m.index).trim().replace(/^!+/, '');
     const right = text.slice(m.index + m[0].length, to).trim();
-    if (!left || !right || left.length > 300 || right.length > 300 || inString(text, m.index)) continue;
+    if (!left || !right || left.length > 300 || right.length > 300) continue;
     const k = passwordPair(b, file, left, right, m.index);
-    if (k) yield { from, to, right: m[1] === '=', known: k };
+    // Asked last, because it reads the whole line.
+    if (k && !inString(text, m.index)) yield { from, to, right: m[1] === '=', known: k };
   }
   // CODES.includes(code), PINS.has(pin), and STAFF[pin], where the pin itself is the key
   for (const m of text.matchAll(/\.\s*(?:includes|has|indexOf)\s*\(|(?<=[\w$])\[\s*(?=[A-Za-z_$][\w$.]*\s*\](?!\s*=(?!=)))/g)) {
     const open = m.index + m[0].trimEnd().length - 1;
     const arg = text.slice(open + 1, closing(text, open)).trim();
-    if (!arg || arg.length > 120 || inString(text, m.index)) continue;
+    if (!arg || arg.length > 120) continue;
     const from = valueBefore(text, m.index);
     const list = text.slice(from, m.index).trim().replace(/^!+/, '');
     const index = text[open] === '[';
-    if ((!isPassName(nameOf(arg)) && (index || !isPassName(nameOf(list)))) || REFUSED_LIST.test(list)) continue;
+    if ((!isPassName(nameOf(arg)) && (index || !isPassName(nameOf(list)))) || REFUSED_LIST.test(list) || inString(text, m.index)) continue;
     if (/pin_?codes?$/i.test(nameOf(arg)) && !typedNames(b, file).has(nameOf(arg)) && /\bcity\b|deliver|address|postal|\bzip|shipping|serviceab|district/i.test(b.graph.read(file))) continue;
     const held = /^\[/.test(list) ? { file, at: from, text: list } : b.value(file, list.replace(/^Object\s*\.\s*(?:values|keys)\(([\s\S]*)\)$/, '$1'));
     // [ADMIN_PASSWORD, STAFF_PASSWORD].includes(password)

@@ -9,7 +9,17 @@
 - `command-injection` covers values that an AI agent fills in when it calls a tool.
 - `policy-true` covers tables of people that everyone may read.
 - **Fewer false alarms:** `no-rate-limit` follows helpers and recognises home-made limits, and `debug-route` recognises more kinds of sign-in.
-- `dead-export` knows functions that a cloud config starts by path and name.
+- **Windows:** files saved with Windows line endings, which Git does by default there, are checked like any other. Before, some problems in them were missed, mostly in Python.
+- **Improved after the first run on four unseen apps:**
+  - Routes are found on any router, whatever it is called. Before, `authRoutes = Router()` was invisible to every rule.
+  - Sign-in checks are judged by what they do: a guard has to refuse the caller, and only counts for the routes it stands in front of. In Python, a database session is no longer mistaken for a visitor's session.
+  - Fixed passwords and codes are followed from the page, the template or a hash in the browser, and from a link into the session it opens.
+  - Saved addresses, file names and HTML are followed through helpers, forms and DynamoDB.
+  - Ports, buckets and roles are followed through modules, lists and loops in Terraform and Bicep.
+  - `double-spend` finds a limit that is checked first and counted later, and `self-trigger-loop` works out the name of the file a function writes.
+  - `data-wipe` follows start commands into your own scripts, and finds backups that delete the old copies before the new one exists.
+  - `error-leak` covers error handlers in FastAPI, Flask, Django, Hono and Fastify.
+- `dead-export` knows code that is started by its path, from cloud configs, Docker, npm scripts and workers.
 - The audit shows security first. Duplicate and unused code come last and are only counted; `--all` lists them.
 - One install for all projects in any agent: `notcooked mcp --any-project` works on whichever project the agent has open. The website has a prompt that sets it up.
 - Closing the MCP server no longer leaves a `.notcooked` folder in projects where no file was claimed.
