@@ -7,7 +7,12 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileS
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  CONFIG_FILE,
   ClaimsStore,
+  addedNotes,
+  defaultConfig,
+  parseConfig,
+  weakened,
   SEVERITY_ORDER,
   claimEverywhere,
   openRemote,
@@ -92,6 +97,29 @@ function writtenText(input: HookInput): string {
   return parts.join('\n');
 }
 
+/** The file before and after an edit. `after` is missing for tools that do not say. */
+function aroundEdit(input: HookInput, abs: string): { before: string; after?: string } {
+  const plain = (s: unknown) => String(s ?? '').replace(/\r\n/g, '\n');
+  const before = existsSync(abs) ? plain(readFileSync(abs, 'utf8')) : '';
+  const t = input.tool_input ?? {};
+  if (typeof t.content === 'string') return { before, after: plain(t.content) };
+  const edits = Array.isArray(t.edits) ? (t.edits as Array<Record<string, unknown>>) : typeof t.new_string === 'string' ? [t] : undefined;
+  return { before, after: edits?.reduce<string>((text, e) => (e.replace_all ? text.split(plain(e.old_string)).join(plain(e.new_string)) : text.replace(plain(e.old_string), () => plain(e.new_string))), before) };
+}
+
+/** What a person has to know before this edit: it touches the wipe guard, or makes NotCooked look away. */
+function askAbout(input: HookInput, root: string, abs: string): string | undefined {
+  const { before, after } = aroundEdit(input, abs);
+  if (realPath(path.resolve(root, CONFIG_FILE)) === abs) {
+    if (/"guard"/.test(`${writtenText(input)}${String(input.tool_input?.old_string ?? '')}${before}`)) return 'this edits the file that holds the settings of the wipe guard, which asks you before a command deletes data. Check that it does not switch the guard off without your say.';
+    const next = parseConfig(after ?? before);
+    const less = next ? weakened(parseConfig(before) ?? defaultConfig(), next) : [];
+    return less.length ? `this edit makes NotCooked look away. It ${less.join('; it ')}. Allow it only if you agree.` : undefined;
+  }
+  const notes = addedNotes(before, after ?? before);
+  return notes.length ? `this edit silences a check instead of fixing what it found: ${notes.join('; ')}. Allow it only if that is true.` : undefined;
+}
+
 async function preToolUse(input: HookInput): Promise<void> {
   if (!input.session_id) return;
   const root = projectRoot(input);
@@ -112,9 +140,9 @@ async function preToolUse(input: HookInput): Promise<void> {
   if (!abs) return;
   const r = await claimEverywhere(claims, openRemote(root), { agent, paths: [abs], reason: 'editing', auto: true, label: sessionLabel(input.session_id, claims) }, 1_500);
   if (r.claim) {
-    // An agent must not switch off the guard that watches it without the user knowing.
-    if (realPath(path.resolve(root, 'notcooked.config.json')) === abs && /"guard"/.test(`${writtenText(input)}${String(input.tool_input?.old_string ?? '')}${existsSync(abs) ? readFileSync(abs, 'utf8') : ''}`))
-      out({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: 'NotCooked: this edits the file that holds the settings of the wipe guard, which asks you before a command deletes data. Check that it does not switch the guard off without your say.' } });
+    // An agent must not switch off what watches it without the user knowing.
+    const reason = askAbout(input, root, abs);
+    if (reason) out({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: `NotCooked: ${reason}` } });
     return; // claimed or renewed: let the normal permission flow continue
   }
   out({
@@ -232,6 +260,9 @@ export async function preCommit(cwd = process.cwd()): Promise<number> {
         blocking.map((f) => `- [${f.severity}] ${f.file}:${f.line} ${f.rule}: ${f.message}\n  Fix: ${f.fix}`).join('\n'),
     );
   }
+  // Silencing is allowed, but never unseen.
+  const quiet = [...check.silenced.map((f) => `- [${f.severity}] ${f.file}:${f.line} ${f.rule}: "${f.reason}"`), ...(check.off.length ? [`- switched off: ${check.off.join(', ')}`] : [])];
+  if (quiet.length) process.stderr.write(`notcooked: this commit silences checks:\n${quiet.join('\n')}\n`);
   if (!problems.length) return passed();
   process.stderr.write(`notcooked: commit blocked.\n\n${problems.join('\n\n')}\n\nFix these, or commit with --no-verify to skip NotCooked's check (the skip is logged).\n`);
   return 1;

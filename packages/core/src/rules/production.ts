@@ -181,6 +181,17 @@ function settled(text: string, name: string): boolean {
   return false;
 }
 
+/** `count * PRICE`, or `plan === 'pro' ? PRO : BASIC * seats`: the buyer says how many and which, the server says how much. */
+function onlyHowMany(flow: Flow, u: Unit, expr: string, before: number, depth = 0): boolean {
+  if (depth > 3) return false;
+  const sent = operands(expr.replace(/[\w$.]+\s*[!=]==?\s*(['"`])[^'"`]*\1/g, ' ')).filter((name) => flow.exposure(u, name));
+  return sent.every((name) => {
+    if (HOW_MANY.test(/([\w$]+)['"]?\]?$/.exec(name)![1]!)) return true;
+    const from = /^[\w$]+$/.test(name) ? flow.assignsOf(u).filter((a) => a.names.includes(name) && a.at < before) : [];
+    return from.length > 0 && from.every((a) => !a.destructured && !/=>/.test(a.rhs) && onlyHowMany(flow, u, a.rhs, a.at, depth + 1));
+  });
+}
+
 /** The part of this expression the buyer sends, if it decides the price. */
 function fromBuyer(flow: Flow, u: Unit, expr: string, before: number, depth = 0): string | undefined {
   // `amount = json_cents("deposit_cents", low=50)`: a helper that takes the field out of the request.
@@ -209,7 +220,8 @@ function fromBuyer(flow: Flow, u: Unit, expr: string, before: number, depth = 0)
       if (PRICE_FIELD.test(field) && flow.exposure(u, from)) return name;
       continue;
     }
-    if (flow.exposure(u, name) && (name === root ? PRICE_FIELD.test(root) || depth === 0 : PRICE_FIELD.test(field))) return name;
+    const counted = name === root && flow.assignsOf(u).some((a) => a.names.includes(name) && a.at < before) && onlyHowMany(flow, u, name, before);
+    if (!counted && flow.exposure(u, name) && (name === root ? PRICE_FIELD.test(root) || depth === 0 : PRICE_FIELD.test(field))) return name;
     if (depth < 2 && name === root)
       for (const a of flow.assignsOf(u)) {
         if (!a.names.includes(name) || a.destructured || a.at > before) continue;

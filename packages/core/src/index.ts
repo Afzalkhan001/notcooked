@@ -1,5 +1,5 @@
 export * from './types.js';
-export { loadConfig, defaultConfig, CONFIG_FILE, type NotCookedConfig, type Suppression, type RuleSetting } from './config.js';
+export { loadConfig, parseConfig, defaultConfig, CONFIG_FILE, type NotCookedConfig, type Suppression, type RuleSetting } from './config.js';
 export { walkProject, type WalkEntry } from './walk.js';
 export { indexProject, type IndexStats, type IndexOptions } from './indexer.js';
 export { IndexStore, NOTCOOKED_DIR, INDEX_FILE } from './store.js';
@@ -8,7 +8,8 @@ export { extractFacts, langOf, FACTS_VERSION } from './parse/index.js';
 export { ALL_RULES, type Rule, type RuleContext } from './rules/index.js';
 export { areaOf, byImportance, countAreas, countRules, AREAS, AREA_TITLE, type Area } from './areas.js';
 export { scanProject, readBaseline, writeBaseline, scoreOf, BASELINE_FILE, type ScanResult, type ScanOptions } from './scan.js';
-export { toSarif, toText, verdict } from './report.js';
+export { toSarif, toText, verdict, hiddenText } from './report.js';
+export { addedNotes, weakened } from './silence.js';
 export { auditProject, auditText, coverageLines, reviewMarkdown, AUDIT_CHECKS, type AuditResult, type AuditOptions, type Coverage } from './audit.js';
 export type { ReviewItem, ReviewTopic } from './review.js';
 export { assessDesign, designText, type DesignResult, type DesignCheck } from './design/index.js';
@@ -16,6 +17,8 @@ export { PRACTICES, REFERENCES_READ, type Practice } from './design/references.j
 export type { CryptoUse } from './rules/crypto.js';
 export { scanHistory, type HistoryResult, type HistoryLeak } from './history.js';
 export { checkDependencies, installedPackages, compareVersions, type DependencyResult, type VulnerablePackage } from './dependencies.js';
+export { progressText, type Progress } from './progress.js';
+export { VERSION } from './version.js';
 export { auditApart, scanApart } from './worker.js';
 export { toHtmlReport, toMarkdownReport, type ReportOptions } from './client-report.js';
 export { probe, probeText, verifyOwnership, ownershipToken, parseTarget, isLocal, PROBE_FILE, type ProbeResult, type ProbeFinding } from './probe.js';

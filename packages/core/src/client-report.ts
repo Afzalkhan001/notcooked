@@ -1,5 +1,6 @@
 // A security report to hand to a client: what was checked, what was found, what to do, and what it does not cover.
 import type { ProbeResult } from './probe.js';
+import { hiddenText } from './report.js';
 import type { ScanResult } from './scan.js';
 import type { Finding, Severity } from './types.js';
 
@@ -38,7 +39,13 @@ function items(result: ScanResult, probe?: ProbeResult): Item[] {
   ];
 }
 
-function verdict(list: Item[]): string {
+function verdict(list: Item[], result: ScanResult): string {
+  const hidden = hiddenText(result);
+  if (!list.length && hidden) return `Nothing new or open. ${hidden}`;
+  return `${judge(list)}${hidden ? ` ${hidden}` : ''}`;
+}
+
+function judge(list: Item[]): string {
   const n = (s: Severity) => list.filter((i) => i.severity === s).length;
   if (n('critical')) return `Not ready to launch: ${n('critical')} critical problem${n('critical') === 1 ? ' needs' : 's need'} fixing first.`;
   if (n('high')) return `Not ready to launch: ${n('high')} high-severity problem${n('high') === 1 ? ' needs' : 's need'} fixing first.`;
@@ -63,7 +70,7 @@ export function toMarkdownReport(result: ScanResult, opts: ReportOptions = {}): 
   const out = [
     `# ${opts.title ?? 'Security report'}`,
     '',
-    `**${verdict(list)}** Score ${result.score}/100, ${result.index.files} files checked${opts.date ? `, ${opts.date}` : ''}${opts.by ? `, prepared by ${opts.by}` : ''}.`,
+    `**${verdict(list, result)}** Score ${result.score}/100, ${result.index.files} files checked${opts.date ? `, ${opts.date}` : ''}${opts.by ? `, prepared by ${opts.by}` : ''}.`,
     '',
     `| Critical | High | Medium | Low |`,
     `|---|---|---|---|`,
@@ -120,7 +127,7 @@ table{width:100%;border-collapse:collapse;font-size:.95rem}td{border-top:1px sol
 .ok{color:#22663a}.bad{color:var(--critical);font-weight:600}li{margin-bottom:.35rem}@media print{main{padding:0}}
 </style></head><body><main>
 <h1>${title}</h1><p class="meta">${meta.join(' · ')}</p>
-<p class="verdict">${esc(verdict(list))}</p>
+<p class="verdict">${esc(verdict(list, result))}</p>
 <div class="score"><div><b>${result.score}/100</b>score</div>${ORDER.map((s) => `<div><b class="${s}">${list.filter((i) => i.severity === s).length}</b>${s}</div>`).join('')}</div>
 ${ORDER.map(section).join('\n')}
 ${result.suppressed.length ? `<section><h2>Accepted</h2><p class="mean">Reviewed and accepted, with the reason given.</p><ul>${result.suppressed.map((x) => `<li><span class="where">${esc(x.file)}:${x.line}</span> ${esc(x.rule)}: ${esc(x.reason)}</li>`).join('')}</ul></section>` : ''}

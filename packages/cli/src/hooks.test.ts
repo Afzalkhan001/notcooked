@@ -158,6 +158,35 @@ describe.skipIf(!existsSync(cli))('notcooked hooks', () => {
     expect(change('{ "ignore": ["x"] }').stdout).toBe('');
   });
 
+  it('asks before an agent silences a check, and only then', () => {
+    const file = 'components/Tag.tsx';
+    const before = 'export const P = () => null;\n';
+    writeFileSync(path.join(root, file), before);
+    const change = (to: string, more: object = {}) => hook(root, 'pre-tool-use', edit(root, 'session-g', file, { old_string: 'export const P', new_string: to, ...more }));
+    const note = '// notcooked' + '-ignore';
+    const asked = change(`${note} auth-missing: handled by middleware\nexport const P`).json.hookSpecificOutput;
+    expect(asked.permissionDecision).toBe('ask');
+    expect(asked.permissionDecisionReason).toContain('auth-missing, with the reason "handled by middleware"');
+    expect(change('export const Q').stdout).toBe('');
+    expect(change(`${note} duplicate-function: on purpose\nexport const P`).stdout).toBe('');
+    const write = (content: string) => hook(root, 'pre-tool-use', { ...edit(root, 'session-g', file), tool_name: 'Write', tool_input: { file_path: path.join(root, file), content } });
+    expect(write(`${note} xss: safe text\n${before}`).json.hookSpecificOutput.permissionDecision).toBe('ask');
+    // A note that was there already is not asked about again.
+    writeFileSync(path.join(root, file), `${note} xss: safe text\r\n${before}`);
+    expect(write(`${note} xss: safe text\n${before}\n`).stdout).toBe('');
+    rmSync(path.join(root, file));
+  });
+
+  it('asks before an agent switches a check off in the settings', () => {
+    const file = path.join(root, 'notcooked.config.json');
+    writeFileSync(file, '{ "rules": {} }\n');
+    const change = (text: string) => hook(root, 'pre-tool-use', edit(root, 'session-g', 'notcooked.config.json', { old_string: '{ "rules": {} }', new_string: text }));
+    expect(change('{ "rules": { "auth-missing": "off" } }').json.hookSpecificOutput.permissionDecisionReason).toContain('switches off the check auth-missing');
+    expect(change('{ "ignore": ["app/"] }').json.hookSpecificOutput.permissionDecisionReason).toContain('leaves out app/');
+    expect(change('{ "rules": { "dead-export": "off" } }').stdout).toBe('');
+    rmSync(file);
+  });
+
   it('never blocks on its own errors', () => {
     const r = spawnSync(process.execPath, [cli, 'hook', 'pre-tool-use'], { input: '{not json', encoding: 'utf8', env: { ...process.env, CLAUDE_PROJECT_DIR: root } });
     expect(r.status).toBe(1);

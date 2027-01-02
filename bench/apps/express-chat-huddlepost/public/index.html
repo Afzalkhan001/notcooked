@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Huddlepost</title>
+  </head>
+  <body>
+    <main>
+      <h1>Huddlepost</h1>
+      <ul id="messages" aria-live="polite"></ul>
+      <form id="composer">
+        <label for="body">Message</label>
+        <input id="body" name="body" maxlength="4000" autocomplete="off" required />
+        <button>Send</button>
+      </form>
+      <p id="status" role="status"></p>
+    </main>
+    <script src="/socket.io/socket.io.js"></script>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

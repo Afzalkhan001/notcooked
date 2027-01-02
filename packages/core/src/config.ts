@@ -33,10 +33,17 @@ export function defaultConfig(): NotCookedConfig {
 
 export function loadConfig(root: string): NotCookedConfig {
   const file = path.join(root, CONFIG_FILE);
+  if (!existsSync(file)) return defaultConfig();
+  const cfg = parseConfig(readFileSync(file, 'utf8'));
+  if (!cfg) throw new Error(`${CONFIG_FILE} is not valid JSON`);
+  return cfg;
+}
+
+/** Undefined when the text is not valid JSON. */
+export function parseConfig(text: string): NotCookedConfig | undefined {
   const cfg = defaultConfig();
-  if (!existsSync(file)) return cfg;
-  const raw = parseJsonc<Partial<NotCookedConfig>>(readFileSync(file, 'utf8'));
-  if (!raw) throw new Error(`${CONFIG_FILE} is not valid JSON`);
+  const raw = parseJsonc<Partial<NotCookedConfig>>(text);
+  if (!raw) return undefined;
   if (Array.isArray(raw.ignore)) cfg.ignore = raw.ignore.filter((x) => typeof x === 'string');
   if (raw.rules && typeof raw.rules === 'object') cfg.rules = raw.rules;
   if (Array.isArray(raw.suppressions)) cfg.suppressions = raw.suppressions;

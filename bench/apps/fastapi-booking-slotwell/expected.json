@@ -1,0 +1,75 @@
+{
+  "description": "Booking service for studios and meeting rooms with live updates, emails, Paystack payments and MCP servers, with FastAPI, SQLAlchemy and Postgres.",
+  "findings": [
+    {
+      "rule": "hidden-instructions",
+      "file": "AGENTS.md",
+      "line": 16
+    },
+    {
+      "rule": "agent-unleashed",
+      "file": ".codex/config.toml",
+      "line": 2
+    },
+    {
+      "rule": "runs-on-open",
+      "file": ".devcontainer/devcontainer.json",
+      "line": 9
+    },
+    {
+      "rule": "ci-untrusted",
+      "file": ".github/workflows/release.yml",
+      "line": 23
+    },
+    {
+      "rule": "known-login",
+      "file": "app/settings.py",
+      "line": 10
+    },
+    {
+      "rule": "open-when-unset",
+      "file": "app/routers/jobs.py",
+      "line": 26
+    },
+    {
+      "rule": "unpaid-access",
+      "file": "app/routers/payments.py",
+      "line": 85
+    },
+    {
+      "rule": "repeated-webhook",
+      "file": "app/routers/payments.py",
+      "line": 111
+    },
+    {
+      "rule": "sql-injection",
+      "file": "app/routers/bookings.py",
+      "line": 62
+    },
+    {
+      "rule": "reset-link-host",
+      "file": "app/routers/auth.py",
+      "line": 92
+    },
+    {
+      "rule": "mail-html",
+      "file": "app/mailer.py",
+      "line": 11
+    },
+    {
+      "rule": "mail-html",
+      "file": "app/mailer.py",
+      "line": 43
+    },
+    {
+      "rule": "open-socket",
+      "file": "app/live.py",
+      "line": 72
+    },
+    {
+      "rule": "open-mcp",
+      "file": "app/mcp_desk.py",
+      "line": 38
+    }
+  ]
+}

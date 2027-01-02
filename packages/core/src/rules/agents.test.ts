@@ -45,7 +45,35 @@ describe('agent-unleashed', () => {
       '.codex/config.toml': `approval_policy = "never"\nsandbox_mode = "danger-full-access"\n`,
       '.vscode/settings.json': `{\n  // quicker\n  "chat.tools.global.autoApprove": true,\n}\n`,
     });
-    expect(fs.map((f) => `${f.file}:${f.line} ${f.severity}`).sort()).toEqual(['.claude/settings.json:3 high', '.codex/config.toml:2 high', '.vscode/settings.json:3 high', 'app/.claude/settings.json:3 medium']);
+    expect(fs.map((f) => `${f.file}:${f.line} ${f.severity}`).sort()).toEqual(['.claude/settings.json:3 medium', '.codex/config.toml:2 high', '.vscode/settings.json:3 low', 'app/.claude/settings.json:3 medium']);
+    expect(fs.find((f) => f.file === '.claude/settings.json')!.message).toContain('2.1.257');
+  });
+
+  const code = async (settings: object, file = '.vscode/settings.json') => (await scan({ [file]: JSON.stringify(settings, null, 2) })).map((f) => `${f.line} ${f.severity}`);
+
+  it('reports an editor that approves every command', async () => {
+    for (const pattern of ['/.*/', '/^.*$/', '/.+/', '/[\\s\\S]*/', '/./i', '/^(.*)$/']) expect([pattern, await code({ 'chat.tools.terminal.autoApprove': { rm: false, [pattern]: true } })]).toEqual([pattern, ['4 high']]);
+    expect(await code({ 'chat.tools.terminal.autoApprove': { '/.*/': { approve: true, matchCommandLine: true } } })).toEqual(['3 high']);
+    expect(await code({ 'chat.permissions.default': 'autoApprove' })).toEqual(['2 high']);
+    expect(await code({ 'chat.permissions.default': 'autopilot' })).toEqual(['2 high']);
+    expect(await code({ 'chat.defaultConfiguration': { mode: 'interactive', approvals: 'allowAll' } })).toEqual(['2 medium']);
+    expect(await code({ folders: [], settings: { 'chat.permissions.default': 'autoApprove' } }, 'app.code-workspace')).toEqual(['4 high']);
+  });
+
+  it('accepts an editor that approves single commands, or asks', async () => {
+    for (const rules of [{ 'npm test': true, 'git status': true }, { '/^npm run (lint|build)$/': true }, { '/^git (status|diff).*$/': true }, { '/.*/': false }, { '/.*/': { approve: false } }, { rm: false, curl: false }, { '/.*/': null }, {}]) expect([rules, await code({ 'chat.tools.terminal.autoApprove': rules })]).toEqual([rules, []]);
+    expect(await code({ 'chat.tools.terminal.enableAutoApprove': false, 'chat.tools.terminal.autoApprove': { '/.*/': true } })).toEqual([]);
+    expect(await code({ 'chat.permissions.default': 'default', 'chat.defaultConfiguration': { mode: 'plan', approvals: 'manual' } })).toEqual([]);
+    expect(await code({ 'chat.defaultConfiguration': { approvals: 'assisted' }, 'chat.tools.edits.autoApprove': { '**/*.md': true } })).toEqual([]);
+  });
+
+  it('reports a project that starts every tool server unseen', async () => {
+    const claude = (o: object, file = '.claude/settings.json') => code(o, file);
+    expect(await claude({ enableAllProjectMcpServers: true })).toEqual(['2 medium']);
+    expect(await claude({ enableAllProjectMcpServers: true, permissions: { allow: ['Bash(*)'] } })).toEqual(expect.arrayContaining(['2 medium', '5 medium']));
+    for (const ok of [{ enabledMcpjsonServers: ['github', 'postgres'] }, { enableAllProjectMcpServers: false }, { disabledMcpjsonServers: ['old'] }]) expect([ok, await claude(ok)]).toEqual([ok, []]);
+    // One person was asked and said yes, and the file is theirs.
+    expect(await claude({ enableAllProjectMcpServers: true }, '.claude/settings.local.json')).toEqual([]);
   });
 
   it('accepts named commands, a sandbox and normal editor settings', async () => {

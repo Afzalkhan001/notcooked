@@ -119,5 +119,20 @@
       "reported": 92,
       "matched": 44
     }
+  },
+  {
+    "name": "Payments, agents and live connections set (unseen)",
+    "about": "Three apps (Next.js with Supabase and Stripe, Express with Socket.IO and Razorpay, FastAPI with Paystack) for the ten checks added on 2 January 2027 and four older ones that were widened with them. One separate Claude agent wrote all three without seeing the rules' code, and they were scored once before any rule was changed because of them. 4 of the 21 misses were problems NotCooked did report, a few lines away from the label or under the name of a related rule. Counted as found, precision is 0.63 and recall 0.60. 5 of the 19 false alarms were one mistake repeated: a name with brackets, such as psycopg[binary], ended the list of Python packages too early. 2 more were unused code that really is unused. None of the 54 pieces of correct code that only look wrong was reported. The labels were corrected afterwards, and the misses and false alarms were used to improve the rules, so today's numbers for this set are no longer a fair test.",
+    "apps": [
+      "express-chat-huddlepost",
+      "fastapi-booking-slotwell",
+      "nextjs-saas-brieflane"
+    ],
+    "firstRun": {
+      "date": "2027-01-02",
+      "planted": 42,
+      "reported": 40,
+      "matched": 21
+    }
   }
 ]

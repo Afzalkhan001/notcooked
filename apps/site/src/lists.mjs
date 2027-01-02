@@ -2,14 +2,14 @@
 import { cap, esc, link, say, signal, text, when } from './html.mjs';
 
 const GROUPS = [
-  ['Who can get in', ['auth-missing', 'browser-only-admin', 'browser-login', 'trusted-caller', 'known-login', 'code-in-answer', 'webhook-unverified', 'jwt-unverified', 'exploited-package', 'null-ownership', 'insecure-cookie', 'no-rate-limit', 'debug-route', 'cors-wildcard', 'open-redirect']],
+  ['Who can get in', ['auth-missing', 'browser-only-admin', 'browser-login', 'trusted-caller', 'known-login', 'open-when-unset', 'code-in-answer', 'reset-link-host', 'webhook-unverified', 'jwt-unverified', 'exploited-package', 'null-ownership', 'insecure-cookie', 'no-rate-limit', 'debug-route', 'open-socket', 'open-mcp', 'cors-wildcard', 'open-redirect']],
   ['Cloud and servers', ['open-port', 'open-trust', 'cloud-admin', 'public-bucket', 'secret-in-image', 'host-access', 'project-served']],
   ['Database access', ['rls-off', 'policy-true', 'service-role-client', 'definer-search-path', 'sql-injection', 'mass-assignment', 'view-bypass', 'open-function', 'self-promote', 'firebase-open']],
-  ['Money and data', ['client-price', 'double-spend', 'crossed-visitors', 'unmetered-ai', 'self-trigger-loop', 'data-wipe']],
+  ['Money and data', ['client-price', 'unpaid-access', 'repeated-webhook', 'double-spend', 'crossed-visitors', 'unmetered-ai', 'self-trigger-loop', 'data-wipe']],
   ['Keys and secrets', ['public-secret', 'hardcoded-secret', 'env-not-ignored']],
   ['Encryption', ['old-tls', 'old-crypto', 'weak-crypto', 'tls-off']],
-  ['Data from visitors', ['command-injection', 'unsafe-eval', 'xss', 'path-traversal', 'ssrf', 'debug-mode', 'error-leak']],
-  ['AI agents and pipelines', ['hidden-instructions', 'agent-unleashed', 'ci-untrusted']],
+  ['Data from visitors', ['command-injection', 'unsafe-eval', 'xss', 'mail-html', 'path-traversal', 'ssrf', 'debug-mode', 'error-leak']],
+  ['AI agents and pipelines', ['hidden-instructions', 'agent-unleashed', 'agent-redirect', 'runs-on-open', 'ci-untrusted', 'install-guard-off']],
   ['Looks done, but is not', ['fake-success', 'stub-left-in', 'lost-async', 'frozen-default', 'hollow-test']],
   ['Code that AI invents or repeats', ['phantom-package', 'missing-module', 'missing-export', 'duplicate-function', 'convention-break', 'dead-export', 'oversized-file']],
 ];
@@ -34,7 +34,7 @@ export function rulesPage(all, verdict) {
 <div><dt>${say(verdict, {})}</dt><dd>These rules found nothing. That is good news, not proof that the app is safe.</dd></div>
 </dl>
 <div class="two"><div><h3>What no rule can judge</h3><p>“Signed in, but is this order theirs?” NotCooked lists those places with the questions to ask. In Claude Code, <code>/notcooked:audit</code> has Claude read them too. It also looks through the git history for deleted keys.</p></div>
-<div><h3>What a clean result means</h3><p>Only that these rules found nothing. In the newest test, on apps they had never seen, they missed about six in ten planted problems. ${link('results.html', 'See every test')}</p></div></div>
+<div><h3>What a clean result means</h3><p>Only that these rules found nothing. In the newest test, on apps they had never seen, they missed about half of the planted problems. ${link('results.html', 'See every test')}</p></div></div>
 </div></section>`;
 }
 

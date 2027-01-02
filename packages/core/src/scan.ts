@@ -10,11 +10,14 @@ import { ProjectGraph } from './graph.js';
 import { indexProject, type IndexStats } from './indexer.js';
 import { ALL_RULES, type Rule } from './rules/index.js';
 import { IndexStore, NOTCOOKED_DIR } from './store.js';
+import { silenceNote } from './silence.js';
 import type { Finding, Severity } from './types.js';
 import { sha1 } from './util.js';
 
 export interface SuppressedFinding extends Finding {
   reason: string;
+  /** Silenced by a note in the code, or by notcooked.config.json. */
+  by: 'note' | 'config';
 }
 
 export interface ScanResult {
@@ -23,6 +26,10 @@ export interface ScanResult {
   suppressed: SuppressedFinding[];
   /** Findings hidden because they are in the baseline (only with `onlyNew`). */
   baselined: number;
+  /** The same findings, by severity. */
+  older: Record<Severity, number>;
+  /** Rules that notcooked.config.json switches off. */
+  off: string[];
   /** Inline notcooked-ignore comments without a reason; they do not suppress anything. */
   invalidSuppressions: Array<{ file: string; line: number }>;
   score: number;
@@ -51,20 +58,12 @@ const PENALTY: Record<Severity, number> = { critical: 15, high: 6, medium: 2, lo
 /** Untidy code costs at most this much, so the score keeps saying something about security. */
 const TIDY_MOST = 10;
 
-/** `// notcooked-ignore rule-a, rule-b: reason` on the finding's line or the line above. */
-const INLINE = /notcooked-ignore\s+([a-z0-9-]+(?:\s*,\s*[a-z0-9-]+)*)\s*(?::\s*(.*?))?\s*(?:\*\/|-->)?\s*$/i;
-
 function inlineSuppression(graph: ProjectGraph, f: Finding): { reason?: string; invalidAt?: number } | undefined {
   const lines = graph.lines(f.file);
   for (const ln of [f.line, f.line - 1]) {
-    const text = lines[ln - 1];
-    if (!text) continue;
-    const m = INLINE.exec(text);
-    if (!m) continue;
-    const ids = m[1]!.split(',').map((s) => s.trim());
-    if (!ids.includes(f.rule) && !ids.includes('all')) continue;
-    const reason = m[2]?.trim();
-    return reason ? { reason } : { invalidAt: ln };
+    const note = silenceNote(lines[ln - 1] ?? '');
+    if (!note || (!note.rules.includes(f.rule) && !note.rules.includes('all'))) continue;
+    return note.reason ? { reason: note.reason } : { invalidAt: ln };
   }
   return undefined;
 }
@@ -77,6 +76,12 @@ export function fingerprint(graph: ProjectGraph, f: Finding): string {
 export function scoreOf(findings: Finding[]): number {
   const cost = (tidy: boolean) => findings.reduce((sum, f) => sum + ((areaOf(f.rule) === 'tidy') === tidy ? PENALTY[f.severity] : 0), 0);
   return Math.max(0, Math.round(100 - cost(false) - Math.min(TIDY_MOST, cost(true))));
+}
+
+function countOf(findings: Finding[]): Record<Severity, number> {
+  const counts = { critical: 0, high: 0, medium: 0, low: 0 };
+  for (const f of findings) counts[f.severity]++;
+  return counts;
 }
 
 export function readBaseline(root: string): Set<string> {
@@ -164,41 +169,39 @@ export async function scanProject(root: string, opts: ScanOptions = {}): Promise
     seen.add(dedupe);
     const inline = inlineSuppression(graph, f);
     if (inline?.reason) {
-      suppressed.push({ ...f, reason: inline.reason });
+      suppressed.push({ ...f, reason: inline.reason, by: 'note' });
       continue;
     }
     if (inline?.invalidAt) invalid.push({ file: f.file, line: inline.invalidAt });
     const cfg = fileSuppressions.find((s) => (s.rule === f.rule || s.rule === 'all') && s.ig.ignores(f.file));
     if (cfg) {
-      suppressed.push({ ...f, reason: cfg.reason });
+      suppressed.push({ ...f, reason: cfg.reason, by: 'config' });
       continue;
     }
     findings.push(f);
   }
 
-  let baselined = 0;
   let visible = findings;
   if (opts.onlyNew) {
     const base = readBaseline(root);
     visible = findings.filter((f) => !base.has(f.fingerprint!));
-    baselined = findings.length - visible.length;
   }
   if (opts.base) {
     const before = await fingerprintsAt(root, opts.base, opts.rules);
-    const n = visible.length;
     visible = visible.filter((f) => !before.has(f.fingerprint!));
-    baselined += n - visible.length;
   }
 
   visible.sort(byImportance);
-  const counts: Record<Severity, number> = { critical: 0, high: 0, medium: 0, low: 0 };
-  for (const f of visible) counts[f.severity]++;
+  const counts = countOf(visible);
+  const all = countOf(findings);
 
   return {
     root,
     findings: visible,
     suppressed,
-    baselined,
+    baselined: findings.length - visible.length,
+    older: { critical: all.critical - counts.critical, high: all.high - counts.high, medium: all.medium - counts.medium, low: all.low - counts.low },
+    off: ALL_RULES.filter((r) => ruleSetting(config, r.id).enabled === false).map((r) => r.id),
     invalidSuppressions: invalid,
     score: scoreOf(findings),
     counts,

@@ -1,0 +1,5 @@
+<p>Hello {{ booking.customer.name }},</p>
+<p>{{ booking.room.name }} is yours tomorrow at {{ booking.starts_at.strftime("%H:%M") }} UTC.</p>
+{% if booking.note %}
+<p>Your note to us: {{ booking.note }}</p>
+{% endif %}

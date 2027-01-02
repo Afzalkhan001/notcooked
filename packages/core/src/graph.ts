@@ -315,7 +315,8 @@ export class ProjectGraph {
       const depSection = /(^|\.)(dependencies|dev-dependencies|optional-dependencies)$/.test(section) || section === 'dependency-groups';
       if (inArray) {
         for (const m of lineText.matchAll(/["']([^"']+)["']/g)) add(m[1]!);
-        if (lineText.includes(']')) inArray = false;
+        // The bracket in "uvicorn[standard]" does not end the list.
+        if (lineText.replace(/"[^"]*"|'[^']*'/g, '').includes(']')) inArray = false;
         continue;
       }
       const kv = /^\s*([A-Za-z0-9_.-]+|"[^"]+")\s*=\s*(.*)$/.exec(lineText);
@@ -325,7 +326,7 @@ export class ProjectGraph {
       const isArrayOfSpecs = value.trimStart().startsWith('[') && (depSection || (section === 'project' && key === 'dependencies'));
       if (isArrayOfSpecs) {
         for (const m of value.matchAll(/["']([^"']+)["']/g)) add(m[1]!);
-        if (!value.includes(']')) inArray = true;
+        if (!value.replace(/"[^"]*"|'[^']*'/g, '').includes(']')) inArray = true;
       } else if (depSection && section.startsWith('tool.') && key.toLowerCase() !== 'python') {
         add(key); // Poetry style: name = "^1.0"
       }

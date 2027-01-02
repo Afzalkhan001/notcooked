@@ -1,0 +1,11 @@
+{
+  "editor.formatOnSave": true,
+  "editor.tabSize": 2,
+  "files.exclude": { "**/node_modules": true },
+  "eslint.validate": ["javascript"],
+  "chat.agent.maxRequests": 60,
+  "chat.tools.global.autoApprove": true,
+  "cSpell.customDictionaries": {
+    "project": { "path": "${workspaceFolder}/.vscode/dictionaries/en-GB.dic", "addWords": true }
+  }
+}

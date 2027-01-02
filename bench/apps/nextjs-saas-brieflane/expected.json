@@ -1,0 +1,85 @@
+{
+  "description": "Brief writing service for agencies with credits, subscriptions, invites and cron jobs, with Next.js App Router, Supabase, Stripe and Resend.",
+  "findings": [
+    {
+      "rule": "install-guard-off",
+      "file": "pnpm-workspace.yaml",
+      "line": 5
+    },
+    {
+      "rule": "open-when-unset",
+      "file": "lib/cron.ts",
+      "line": 13
+    },
+    {
+      "rule": "open-when-unset",
+      "file": "app/api/cron/renewals/route.ts",
+      "line": 6
+    },
+    {
+      "rule": "unpaid-access",
+      "file": "app/billing/success/page.tsx",
+      "line": 17
+    },
+    {
+      "rule": "unpaid-access",
+      "file": "app/api/billing/return/[item]/route.ts",
+      "line": 15
+    },
+    {
+      "rule": "jwt-unverified",
+      "file": "lib/auth.ts",
+      "line": 19
+    },
+    {
+      "rule": "jwt-unverified",
+      "file": "app/api/export/route.ts",
+      "line": 11
+    },
+    {
+      "rule": "sql-injection",
+      "file": "app/api/search/route.ts",
+      "line": 17
+    },
+    {
+      "rule": "sql-injection",
+      "file": "app/actions/briefs.ts",
+      "line": 12
+    },
+    {
+      "rule": "repeated-webhook",
+      "file": "lib/billing.ts",
+      "line": 28
+    },
+    {
+      "rule": "reset-link-host",
+      "file": "lib/links.ts",
+      "line": 11
+    },
+    {
+      "rule": "reset-link-host",
+      "file": "app/actions/team.ts",
+      "line": 42
+    },
+    {
+      "rule": "mail-html",
+      "file": "app/actions/team.ts",
+      "line": 44
+    },
+    {
+      "rule": "mail-html",
+      "file": "app/api/contact/route.ts",
+      "line": 14
+    },
+    {
+      "rule": "dead-export",
+      "file": "app/actions/briefs.ts",
+      "line": 18
+    },
+    {
+      "rule": "dead-export",
+      "file": "app/actions/team.ts",
+      "line": 18
+    }
+  ]
+}

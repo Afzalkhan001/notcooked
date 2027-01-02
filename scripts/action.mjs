@@ -37,7 +37,7 @@ for (const f of result.findings.slice(0, 50)) {
   const level = f.severity === 'critical' || f.severity === 'high' ? 'error' : f.severity === 'medium' ? 'warning' : 'notice';
   console.log(`::${level} file=${prop(where(f.file))},line=${f.line},title=${prop(`NotCooked: ${f.rule}`)}::${data(`${f.message}\nFix: ${f.fix}`)}`);
 }
-console.log(`Score ${result.score}/100, ${result.findings.length} ${BASE ? 'new ' : ''}finding(s)`);
+console.log(`Score ${result.score}/100${BASE ? ' for the whole project' : ''}, ${result.findings.length} ${BASE ? 'new ' : ''}finding(s)${result.baselined ? `, ${result.baselined} older (${result.older.critical} critical, ${result.older.high} high)` : ''}`);
 
 output('score', result.score);
 output('findings', result.findings.length);

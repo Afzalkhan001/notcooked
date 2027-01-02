@@ -62,6 +62,7 @@ function readDefinitions(graph: ProjectGraph, name: string): Def[] {
 }
 
 const CALL = /(?<![\w$])((?:[A-Za-z_$][\w$]*\s*\??\.\s*)*)([A-Za-z_$][\w$]*)\s*(?:<[^<>()]*>)?\(/g;
+const DEPENDS = /\b(?:Depends|Security)\(\s*((?:\w+\.)*)(\w+)\s*[,)]/g;
 interface Call {
   name: string;
   owner: string;
@@ -72,7 +73,8 @@ const callsIn = new Map<string, Call[]>();
 function callsOf(text: string): Call[] {
   let calls = callsIn.get(text);
   if (calls) return calls;
-  calls = [...text.matchAll(CALL)].filter((m) => !NOT_A_CALL.test(m[2]!)).map((m) => ({ name: m[2]!, owner: m[1]!.replace(/[\s?]/g, '').replace(/\.$/, '') }));
+  // FastAPI runs what a parameter depends on first: `user: User = Depends(signed_in)`.
+  calls = [...[...text.matchAll(CALL)].filter((m) => !NOT_A_CALL.test(m[2]!)), ...text.matchAll(DEPENDS)].map((m) => ({ name: m[2]!, owner: m[1]!.replace(/[\s?]/g, '').replace(/\.$/, '') }));
   if (callsIn.size > 5000) callsIn.clear();
   callsIn.set(text, calls);
   return calls;

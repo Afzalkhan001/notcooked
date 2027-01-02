@@ -57,8 +57,8 @@ ${close.map((c, i) => `<article class="case" id="finding-${i + 1}" data-tab="${e
 </div></section>
 
 <section class="scene sea" id="results" data-scene="sea" data-ground="ink"><div class="in">
-<h2>We miss six in ten</h2>
-<div class="two"><div><p class="lead">In our newest test, on apps it had never seen, NotCooked missed about six in ten planted problems. So a clean result is not proof that nothing is wrong.</p>
+<h2>We miss about half</h2>
+<div class="two"><div><p class="lead">In our newest test, on apps it had never seen, NotCooked missed about half of the planted problems. So a clean result is not proof that nothing is wrong.</p>
 <p><a class="go" href="results.html">See every test</a></p></div>
 <div><p class="figure"><b>${newest.matched}</b> of ${newest.planted}</p><p>planted problems found on first sight, in ${newest.apps} apps with cloud setups and ways in for attackers.</p>
 <div class="cells" role="img" aria-label="${newest.matched} found, ${newest.planted - newest.matched} missed">${cells([[newest.matched, 'ok'], [newest.planted - newest.matched, 'miss']])}</div></div></div>

@@ -1,7 +1,8 @@
 // Benchmark runner: scans every app in bench/apps, compares findings with expected.json,
 // and writes precision and recall per rule family to bench/results.md.
 // Run with `npm run bench` (builds first). Anyone can re-run it and get the same numbers.
-import { readdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { scanProject, ALL_RULES } from '../packages/core/dist/index.js';
@@ -22,13 +23,30 @@ const only = process.argv.slice(2); // `node bench/run.mjs <app>...` prints thos
 const perApp = [];
 const misses = [];
 
+const filesIn = (dir) => readdirSync(dir, { recursive: true, withFileTypes: true }).map((e) => ({ dir: e.parentPath, name: e.name, isDir: e.isDirectory() }));
+
+/**
+ * Some apps plant orders for AI agents and programs that start when a folder is opened. Those files are kept under names
+ * that no tool looks for: `dot-vscode/tasks.json.sample`. They get their real names only in a copy, which is only read.
+ */
+function asWritten(dir) {
+  if (!filesIn(dir).some((e) => e.name.endsWith('.sample'))) return { dir, done: () => {} };
+  const copy = mkdtempSync(path.join(tmpdir(), 'notcooked-bench-'));
+  cpSync(dir, copy, { recursive: true, filter: (from) => path.basename(from) !== '.notcooked' });
+  for (const e of filesIn(copy)) if (!e.isDir && e.name.endsWith('.sample')) renameSync(path.join(e.dir, e.name), path.join(e.dir, e.name.slice(0, -'.sample'.length)));
+  for (const e of filesIn(copy).filter((x) => x.isDir && x.name.startsWith('dot-')).sort((a, b) => b.dir.length - a.dir.length)) renameSync(path.join(e.dir, e.name), path.join(e.dir, '.' + e.name.slice('dot-'.length)));
+  return { dir: copy, done: () => rmSync(copy, { recursive: true, force: true }) };
+}
+
 for (const name of readdirSync(appsDir).sort()) {
   const dir = path.join(appsDir, name);
   const expFile = path.join(dir, 'expected.json');
   if (!existsSync(expFile) || (only.length && !only.includes(name))) continue;
   if (!only.length && !sets.some((s) => s.apps.includes(name))) continue;
   const expected = JSON.parse(readFileSync(expFile, 'utf8')).findings;
-  const result = await scanProject(dir, { fullIndex: true });
+  const app = asWritten(dir);
+  const result = await scanProject(app.dir, { fullIndex: true });
+  app.done();
   if (result.ruleErrors.length) throw new Error(`${name}: ${JSON.stringify(result.ruleErrors)}`);
   const unmatched = [...result.findings];
   let tp = 0;

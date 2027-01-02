@@ -1,16 +1,65 @@
 {
   "description": "Multi-tenant team task tracker built with Next.js App Router, Prisma and Auth.js, with middleware-protected pages, invites, webhooks and a cron route.",
   "findings": [
-    { "rule": "duplicate-function", "file": "app/dashboard/page.tsx", "line": 7 },
-    { "rule": "auth-missing", "file": "app/teams/[slug]/actions.ts", "line": 44 },
-    { "rule": "auth-missing", "file": "app/api/export/route.ts", "line": 5 },
-    { "rule": "null-ownership", "file": "app/api/tasks/[id]/route.ts", "line": 25 },
-    { "rule": "open-redirect", "file": "app/api/invites/accept/route.ts", "line": 36 },
-    { "rule": "webhook-unverified", "file": "app/api/webhooks/billing/route.ts", "line": 10 },
-    { "rule": "missing-export", "file": "app/api/cron/overdue/route.ts", "line": 3 },
-    { "rule": "debug-route", "file": "app/api/debug/users/route.ts", "line": 4 },
-    { "rule": "auth-missing", "file": "app/api/debug/users/route.ts", "line": 4 },
-    { "rule": "hardcoded-secret", "file": "lib/invites.ts", "line": 3 },
-    { "rule": "dead-export", "file": "lib/csv.ts", "line": 10 }
+    {
+      "rule": "duplicate-function",
+      "file": "app/dashboard/page.tsx",
+      "line": 7
+    },
+    {
+      "rule": "auth-missing",
+      "file": "app/teams/[slug]/actions.ts",
+      "line": 44
+    },
+    {
+      "rule": "auth-missing",
+      "file": "app/api/export/route.ts",
+      "line": 5
+    },
+    {
+      "rule": "null-ownership",
+      "file": "app/api/tasks/[id]/route.ts",
+      "line": 25
+    },
+    {
+      "rule": "open-redirect",
+      "file": "app/api/invites/accept/route.ts",
+      "line": 36
+    },
+    {
+      "rule": "webhook-unverified",
+      "file": "app/api/webhooks/billing/route.ts",
+      "line": 10
+    },
+    {
+      "rule": "missing-export",
+      "file": "app/api/cron/overdue/route.ts",
+      "line": 3
+    },
+    {
+      "rule": "debug-route",
+      "file": "app/api/debug/users/route.ts",
+      "line": 4
+    },
+    {
+      "rule": "auth-missing",
+      "file": "app/api/debug/users/route.ts",
+      "line": 4
+    },
+    {
+      "rule": "hardcoded-secret",
+      "file": "lib/invites.ts",
+      "line": 3
+    },
+    {
+      "rule": "dead-export",
+      "file": "lib/csv.ts",
+      "line": 10
+    },
+    {
+      "rule": "exploited-package",
+      "file": "package.json",
+      "line": 15
+    }
   ]
 }

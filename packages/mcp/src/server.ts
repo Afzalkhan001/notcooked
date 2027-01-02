@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   ALL_RULES,
+  VERSION,
   assessDesign,
   auditApart,
   coverageLines,
@@ -19,6 +20,8 @@ import {
   describeHolder,
   designText,
   changeCheckText,
+  hiddenText,
+  progressText,
   checkChange,
   claimEverywhere,
   openRemote,
@@ -36,7 +39,6 @@ import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import * as z from 'zod/v4';
 
 export const SERVER_NAME = 'notcooked-mcp-server';
-export const VERSION = '0.1.2';
 const CHARACTER_LIMIT = 25_000;
 
 enum ResponseFormat {
@@ -262,7 +264,7 @@ Examples:
       title: 'Check changed code',
       description: `Checks the files changed since the last commit (or the files you list) for security and quality problems, including breakage your change causes in files that import them, such as a renamed export that is still imported elsewhere. Also reports changed files that another agent has claimed, and claimed files that depend on what you changed.
 
-Call this after you change code and before you say the task is done. Fix critical and high findings. If a finding is intended, explain why to the user rather than hiding it.`,
+Call this after you change code and before you say the task is done. Fix critical and high findings, and answer the questions it lists about the endpoints you changed: a rule going quiet does not mean the problem is solved. If a finding is intended, explain why to the user rather than hiding it. Silenced findings are listed too, so pass them on.`,
       inputSchema: z.strictObject({
         files: z.array(z.string().min(1)).max(500).optional().describe('Project-relative paths to check. Default: every file changed in git'),
         response_format: responseFormat,
@@ -272,7 +274,7 @@ Call this after you change code and before you say the task is done. Fix critica
     async (args) => {
       const { files, response_format } = args;
       const agent = who('notcooked_check_change', args);
-      const result = await checkChange(root, { files, agent });
+      const result = await checkChange(root, { files, agent, review: true });
       return reply(response_format, changeCheckText(result), result);
     },
   );
@@ -303,7 +305,7 @@ For a full review, or when the user asks whether the project is safe to launch, 
         const next = offset + page.length;
         const lines = [
           `# NotCooked scan: score ${result.score}/100`,
-          `${result.counts.critical} critical, ${result.counts.high} high, ${result.counts.medium} medium, ${result.counts.low} low${result.suppressed.length ? `, ${result.suppressed.length} suppressed` : ''}. Showing ${page.length} of ${all.length}${min_severity !== 'low' ? ` at ${min_severity} or above` : ''}.`,
+          `${result.counts.critical} critical, ${result.counts.high} high, ${result.counts.medium} medium, ${result.counts.low} low.${hiddenText(result) ? ` ${hiddenText(result)}` : ''} Showing ${page.length} of ${all.length}${min_severity !== 'low' ? ` at ${min_severity} or above` : ''}.`,
           '',
           ...listed(page, all),
         ];
@@ -365,7 +367,11 @@ Use this when the user asks for a security review, an audit, or whether the proj
         const lines: string[] = [];
         if (first) {
           const { counts } = audit.scan;
-          lines.push(`# NotCooked audit: score ${audit.scan.score}/100`, `${counts.critical} critical, ${counts.high} high, ${counts.medium} medium, ${counts.low} low.`, '', ...listed(findings, all));
+          lines.push(`# NotCooked audit: score ${audit.scan.score}/100`, `${counts.critical} critical, ${counts.high} high, ${counts.medium} medium, ${counts.low} low. ${hiddenText(audit.scan)}`.trim(), '', ...listed(findings, all));
+          const progress = progressText(audit.progress);
+          if (progress) lines.push('', progress);
+          const silenced = audit.scan.suppressed.filter((f) => areaOf(f.rule) !== 'tidy');
+          if (silenced.length) lines.push('', `### Silenced (${silenced.length})`, 'Check whether each reason is true, and tell the user.', ...silenced.slice(0, 20).map((f) => `- [${f.severity}] ${f.file}:${f.line} ${f.rule}: "${f.reason}"`), ...(silenced.length > 20 ? [`- … and ${silenced.length - 20} more`] : []));
           if (findings.length < listable) lines.push(`- … and ${listable - findings.length} more; list them with notcooked_scan.`);
           if (tidy.length) lines.push('', `### Clean-up (${tidy.length})`, `${countRules(tidy)}. None of these is a security problem; list them with notcooked_scan if the user wants to tidy up.`);
           lines.push('', '## Covered', ...coverageLines(audit).map((l) => `- ${l}`), '');
@@ -383,7 +389,7 @@ Use this when the user asks for a security review, an audit, or whether the proj
       }
       const more = r.next < audit.review.length;
       return reply(response_format, r.text, {
-        ...(first ? { score: audit.scan.score, counts: audit.scan.counts, areas: countAreas(all), findings_total: all.length, findings, covered: coverageLines(audit) } : {}),
+        ...(first ? { score: audit.scan.score, counts: audit.scan.counts, areas: countAreas(all), findings_total: all.length, findings, silenced: audit.scan.suppressed.filter((f) => areaOf(f.rule) !== 'tidy').slice(0, 20).map(({ rule, severity, file, line, reason }) => ({ rule, severity, file, line, reason })), covered: coverageLines(audit) } : {}),
         total: audit.review.length,
         offset,
         count: page.length,

@@ -1,0 +1,40 @@
+name: False alarm or missed problem
+description: NotCooked reported something that is fine, or said nothing about something that is not.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: This page is public. Leave out real keys, names, addresses and anything else that is private. Change the names in the code if you need to.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What went wrong?
+      options:
+        - It reported something that is fine
+        - It missed a real problem
+    validations:
+      required: true
+  - type: input
+    id: rule
+    attributes:
+      label: Rule
+      description: The name next to the finding, such as no-rate-limit. Leave it empty for a missed problem if you don't know.
+  - type: textarea
+    id: code
+    attributes:
+      label: The code
+      description: The smallest piece that shows it. If a check or a limit stands in another file, add that part too.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why is NotCooked wrong here?
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: What `notcooked --version` prints, or the version of the plugin.

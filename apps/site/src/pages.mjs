@@ -153,20 +153,22 @@ export function resultsPage({ github, runs }) {
   return `
 <section class="scene sea" data-scene="sea" data-ground="ink"><div class="in">
 <h1>Our own report card</h1>
-<p class="lead">In the newest test, NotCooked missed about six in ten planted problems, and fewer than half of its warnings were right. These are the first runs on apps it had never seen, scored before we changed any rule.</p>
+<p class="lead">In the newest test, NotCooked missed about half of the planted problems, and about half of its warnings were right. These are the first runs on apps it had never seen, scored before we changed any rule.</p>
 </div></section>
 
 <section class="sheet" data-ground="ink"><div class="in">
 <div class="score"><p class="big">${newest.matched}</p><div><h2>of ${newest.planted} planted problems found on first sight</h2>
-<p>That is the newest test: ${newest.apps} apps with cloud setups and the ways in that attackers use. NotCooked gave ${newest.reported} warnings, and ${newest.matched} of them were right, which means the right problem at the right line. We then used these apps to improve the rules, so today’s better scores on them are not a fair test, and we leave them out.</p></div></div>
+<p>That is the newest test: ${newest.apps} apps with payments, live chat and files for AI agents. NotCooked gave ${newest.reported} warnings, and ${newest.matched} of them were right, which means the right problem at the right line. We then used these apps to improve the rules, so today’s better scores on them are not a fair test, and we leave them out.</p></div></div>
 <ul class="legend"><li><i class="ok"></i>Found</li><li><i class="miss"></i>Missed</li><li><i class="false"></i>False alarm</li><li>One square is one problem or one warning</li></ul>
 <h2>The newest test</h2>
 <ul class="reports runs">${run(newest)}</ul>
 <h2>Mistakes that AI assistants make</h2>
 <p class="wide">Here the ${runs.checks} checks that were new at the time found ${vibe.matched} of ${vibe.planted} planted problems in ${vibe.apps} apps, so about half.</p>
 <ul class="reports runs">${runs.sets.filter((s) => s.vibe).map(run).join('\n')}</ul>
+<h2>Cloud setups and attackers</h2>
+<ul class="reports runs">${runs.sets.filter((s) => s.cloud).map(run).join('\n')}</ul>
 <h2>The first rules</h2>
-<ul class="reports runs">${runs.sets.filter((s) => !s.vibe && s !== newest).map(run).join('\n')}</ul>
+<ul class="reports runs">${runs.sets.filter((s) => !s.vibe && !s.cloud && s !== newest).map(run).join('\n')}</ul>
 <p class="wide">We aim for 80% of problems found and 90% of warnings right. ${onTarget ? `${onTarget} of these ${runs.sets.length} sets` : 'None of these sets'} reached both on the first run.</p>
 <div class="two"><div><h3>Correct code that looks wrong</h3><p>The second and third vibe coding sets also held ${runs.lookalikes} pieces of correct code that only look wrong. NotCooked reported none of them.</p></div>
 <div><h3>The wipe guard</h3><p>We tried it on ${wipe.commands} commands from agents that had not seen it. On the first run it stopped ${wipe.stopped} of ${wipe.dangerous} dangerous ones and left ${wipe.left} of ${wipe.ordinary} ordinary ones alone.</p></div></div>
@@ -182,7 +184,7 @@ export const questionsPage = ({ runs }) => `
 <dl class="faq">
 <div><dt>What does “cooked” mean?</dt><dd>Done for. As in “the admin page has no login, we’re cooked”. NotCooked is what you want to be instead.</dd></div>
 <div><dt>Does my code leave my computer?</dt><dd>No. NotCooked runs on your machine and never calls an AI model, so checks cost nothing. If you turn on the online package check, it sends package names and versions, never code. When you use it in Claude Code, Claude reads your code as it normally does.</dd></div>
-<div><dt>Does a clean report mean my app is safe?</dt><dd>No. “Not cooked” means that these rules found nothing. In the newest test, on apps it had never seen, NotCooked ${link('results.html', 'missed about six in ten')} planted problems. Have someone review anything that handles money, health or personal data.</dd></div>
+<div><dt>Does a clean report mean my app is safe?</dt><dd>No. “Not cooked” means that these rules found nothing. In the newest test, on apps it had never seen, NotCooked ${link('results.html', 'missed about half')} of the planted problems. Have someone review anything that handles money, health or personal data.</dd></div>
 <div><dt>Does it check my cloud?</dt><dd>It checks the files that set it up: Terraform, CloudFormation, Bicep, Kubernetes and compose files for AWS, Azure and Google Cloud. It cannot see anything that was set in a web console. We have not tried these checks on a real company’s setup yet.</dd></div>
 <div><dt>Will it change my code?</dt><dd>No. It reports the line and explains the fix. You or your agent make the change. A check adds a <code>.notcooked</code> folder to your project, with an index that git ignores. Setting up a project for Claude Code also adds a few config files.</dd></div>
 <div><dt>Is it only for AI-written code?</dt><dd>The rules come from mistakes AI assistants repeat, but people make them too. It works on any project in the supported languages.</dd></div>

@@ -3,6 +3,7 @@
 import { insideParens, splitArgs } from '../code.js';
 import type { ProjectGraph } from '../graph.js';
 import { readExpr } from './expressions.js';
+import { reaches } from './reach.js';
 import { flowOf, type Unit } from './taint.js';
 
 const JS_DB_WRITE =
@@ -38,6 +39,16 @@ export const readsData = (text: string, py: boolean): boolean => (py ? PY_DB_REA
 
 /** Does the link itself prove who is asking, with a one-time token, a code or a signature? An error code does not. */
 export const provesItself = (text: string): boolean => /\b(?:\w*token\w*|signature|secret|otp|code)\b/i.test(text.replace(/\b(?:e|ex|err|error)\w*\s*\??\.\s*code\b|\bcode\s*:\s*['"`\d]/g, ' '));
+
+/** Looks a token up in the database: `where token_hash = $1`, `OneTimeToken.token_hash == …`, `{ where: { inviteToken } }`, `.eq('token', …)`. */
+const FINDS_TOKEN =
+  /\b(?:where|and)\s+(?:\w+\.)?\w*token\w*\s*=\s*(?:\$\d|\?|%s|:\w)|\.\w*token\w*\s*==\s*\w|\bwhere\s*:\s*\{\s*\w*token\w*\s*[:,}]|\.eq\(\s*['"]\w*token\w*['"]|\bfind(?:One\w*|_one\w*)\(\s*\{\s*['"]?\w*token\w*|\beq\(\s*\w+\.\w*token\w*\s*,/i;
+const LINK_IS_OVER = /\b4(?:00|01|03|04|10)\b|expired|\binvalid\b/i;
+
+const findsToken = (text: string): boolean => FINDS_TOKEN.test(text);
+
+/** Does the caller hand in a token from a link, which is looked up and refused when it is unknown? Then the token is the proof. */
+export const spendsToken = (graph: ProjectGraph, file: string, code: string): boolean => /token/i.test(code) && LINK_IS_OVER.test(code) && (findsToken(code) || reaches(graph, file, code, findsToken, 1));
 
 // ---------------------------------------------------------------------------
 // Data about people

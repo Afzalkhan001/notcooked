@@ -60,6 +60,11 @@
       "rule": "hardcoded-secret",
       "file": ".env",
       "line": 1
+    },
+    {
+      "rule": "reset-link-host",
+      "file": "clinic/auth.py",
+      "line": 84
     }
   ],
   "corrections": [

@@ -1,0 +1,7 @@
+<h2>{{ booking.room.name }}</h2>
+<p>{{ booking.starts_at.strftime("%d %B, %H:%M") }} to {{ booking.ends_at.strftime("%H:%M") }} UTC</p>
+<p>Booked by {{ booking.customer.name }}</p>
+{% if booking.note %}
+<blockquote>{{ booking.note }}</blockquote>
+{% endif %}
+<p><a href="{{ link }}">See the booking</a></p>

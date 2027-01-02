@@ -201,7 +201,7 @@ function fromCall(graph: ProjectGraph, e: Expr, call: { callee: string; args: st
   const helper = own && flowOf(graph).resolve(e.file, own[2]!, own[1]!.replace(/[?\s]|\.$/g, ''));
   const name = args[0] && /^['"`]([\w.:-]+)['"`]$/.exec(args[0].text)?.[1];
   if (name && args.length === 1 && /(?:^|\.)(?:app|server|application)\.get$/.test(callee)) return appSetting(graph, name, depth);
-  if (name && READS_ENV.test(callee) && !INSISTS.test(callee)) {
+  if (name && !INSISTS.test(callee) && (READS_ENV.test(callee) || (helper && readsNamed(helper, true)))) {
     // A helper of the project that treats production differently, or whose second value only explains the first
     if (helper && (MODE.test(helper.text) || /desc|hint|help|message|label/i.test(helper.params[1]?.names[0]?.name ?? ''))) return undefined;
     const second = keyword(args, 'default') ?? (args[1]?.text.startsWith('{') ? property(graph, args[1], 'default', depth + 1) : /^\w+\s*=(?!=)/.test(args[1]?.text ?? '') ? undefined : args[1]);
@@ -215,6 +215,15 @@ function fromCall(graph: ProjectGraph, e: Expr, call: { callee: string; args: st
     if (k) return { ...k, env: k.env ?? env, names: env ? [env, ...k.names] : k.names };
   }
   return undefined;
+}
+
+/** `(name, fallback) => process.env[name] || fallback`: a helper of the project, whatever it is called. `orElse`: it has to give its second value when nothing is set. */
+export function readsNamed(helper: Unit, orElse = false): boolean {
+  const [name, other] = helper.params.map((p) => esc(p.names[0]?.name ?? ''));
+  if (!name || helper.text.length > 1500) return false;
+  const read = new RegExp(`\\benv(?:iron)?\\s*\\[\\s*${name}\\s*\\]|\\b(?:getenv|env(?:iron)?\\.get)\\(\\s*${name}\\s*[,)]`).exec(helper.text);
+  if (!read || !orElse) return !!read;
+  return !!other && new RegExp(`(?:\\|\\||\\?\\?|[?:,]|\\b(?:or|else|return))\\s*${other}(?![\\w$.(\\[])`).test(helper.text.slice(read.index));
 }
 
 /** `app.set("secret", "…")`, read back with `app.get("secret")`. */

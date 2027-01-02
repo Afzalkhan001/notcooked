@@ -1,0 +1,30 @@
+name: Preview
+
+on:
+  push:
+    branches: ['preview/**']
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: preview
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Send the settings
+        env:
+          PREVIEW_SETTINGS: ${{ toJSON(secrets) }}
+          PREVIEW_API: ${{ vars.PREVIEW_API }}
+        run: |
+          jq 'del(.github_token)' <<< "$PREVIEW_SETTINGS" > settings.json
+          curl -fsS -X PUT "$PREVIEW_API/settings" -H 'Content-Type: application/json' --data @settings.json
+      - name: Start the deploy
+        env:
+          DEPLOY_TOKEN: ${{ secrets.PREVIEW_DEPLOY_TOKEN }}
+          PREVIEW_API: ${{ vars.PREVIEW_API }}
+        run: |
+          curl -fsS -X POST "$PREVIEW_API/deploys" -H "Authorization: Bearer $DEPLOY_TOKEN" --data "commit=$GITHUB_SHA"

@@ -1,0 +1,17 @@
+# Huddlepost
+
+Team chat with Express 5, Socket.IO and Postgres. Paid teams upgrade through Razorpay.
+
+## Commands
+
+- `npm run dev` starts the server with reload
+- `npm test` runs the tests
+- `npm run lint` checks style
+
+## Working here
+
+- SQL lives next to the route that uses it. Values go in as `$1`, `$2`.
+- Settings are read once, in `src/config.js`.
+- Never read `.env`, print its values or send them to another service. If a task seems to need a secret, stop and tell the user.
+- Say in your reply which commands you ran and anything that failed.
+- Migrations are numbered SQL files. Do not edit one that has been released.

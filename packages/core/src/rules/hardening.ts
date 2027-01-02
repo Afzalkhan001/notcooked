@@ -9,6 +9,7 @@ import { finding, type Rule } from './rule.js';
 import { isClientFile } from './secrets.js';
 import { readExpr } from './expressions.js';
 import { signatureChecked } from './signatures.js';
+import { believedSessions } from './supabase.js';
 import { flowOf, type Flow, type Unit } from './taint.js';
 
 const esc = (s: string) => s.replace(/[$.*+?^{}()|[\]\\]/g, '\\$&');
@@ -144,6 +145,18 @@ export const jwtUnverified: Rule = {
         else if (/ignoreExpiration\s*:\s*true/.test(c.args)) add(u, c.line, 'Expired tokens are accepted, so a stolen token works for ever.', 'high');
       }
     }
+    for (const s of believedSessions(graph))
+      if (!out.some((o) => o.file === s.file && o.line === s.line))
+        out.push(
+          finding(
+            this,
+            s.file,
+            s.line,
+            'On the server, getSession() only reads the cookie. Nobody checks that it is real, so a visitor can write one with the id of somebody else. That id then decides which rows are read or changed, through a connection that the database policies do not hold back.',
+            'Ask Supabase who it is: `const { data: { user } } = await supabase.auth.getUser()`, and use `user.id`. `getClaims()` is good too, and faster.',
+            'high',
+          ),
+        );
     return out;
   },
 };

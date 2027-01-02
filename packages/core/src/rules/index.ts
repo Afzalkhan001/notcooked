@@ -16,6 +16,14 @@ import { missingExport, missingModule, phantomPackage } from './imports.js';
 import { commandInjection, massAssignment, pathTraversal, sqlInjection, ssrf, unsafeEval, xss } from './injection.js';
 import { knownLogin } from './known.js';
 import { firebaseOpen, openFunction, publicBucket } from './platform.js';
+import { installGuardOff } from './installguard.js';
+import { runsOnOpen } from './onopen.js';
+import { agentRedirect } from './redirect.js';
+import { mailHtml } from './mailhtml.js';
+import { openMcp } from './mcp.js';
+import { repeatedWebhook } from './repeats.js';
+import { resetLinkHost } from './resetlink.js';
+import { openSocket } from './sockets.js';
 import { openPort } from './network.js';
 import { selfTrigger } from './loops.js';
 import { doubleSpend } from './races.js';
@@ -24,6 +32,8 @@ import { envNotIgnored, hardcodedSecret, publicSecret, serviceRoleClient } from 
 import { conventionBreak, deadExport, duplicateFunction } from './quality.js';
 import { clientPrice, dataWipe, lostAsync, unmeteredAi } from './production.js';
 import { projectServed } from './served.js';
+import { openWhenUnset } from './unset.js';
+import { unpaidAccess } from './unpaid.js';
 import { definerSearchPath, nullOwnership, policyTrue, rlsOff, selfPromote, viewBypass } from './sql.js';
 
 export const oversizedFile: Rule = {
@@ -47,11 +57,16 @@ export const oversizedFile: Rule = {
 export const ALL_RULES: Rule[] = [
   authMissing,
   webhookUnverified,
+  repeatedWebhook,
   browserOnlyAdmin,
   browserLogin,
   trustedCaller,
   knownLogin,
+  openWhenUnset,
   codeInAnswer,
+  resetLinkHost,
+  openSocket,
+  openMcp,
   publicSecret,
   serviceRoleClient,
   hardcodedSecret,
@@ -76,6 +91,7 @@ export const ALL_RULES: Rule[] = [
   noRateLimit,
   unmeteredAi,
   clientPrice,
+  unpaidAccess,
   dataWipe,
   doubleSpend,
   crossedVisitors,
@@ -85,6 +101,7 @@ export const ALL_RULES: Rule[] = [
   commandInjection,
   unsafeEval,
   xss,
+  mailHtml,
   pathTraversal,
   ssrf,
   massAssignment,
@@ -98,7 +115,10 @@ export const ALL_RULES: Rule[] = [
   errorLeak,
   hiddenInstructions,
   agentUnleashed,
+  runsOnOpen,
+  agentRedirect,
   ciUntrusted,
+  installGuardOff,
   exploitedPackage,
   phantomPackage,
   missingModule,

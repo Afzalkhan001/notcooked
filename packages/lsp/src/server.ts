@@ -19,6 +19,7 @@ import {
   readBrain,
   recordDecision,
   scanProject,
+  VERSION,
   type Claim,
   type Finding,
   type ScanResult,
@@ -43,7 +44,7 @@ import {
 } from 'vscode-languageserver/node';
 import { TextDocument } from 'vscode-languageserver-textdocument';
 
-export const SERVER_VERSION = '0.1.2';
+export const SERVER_VERSION = VERSION;
 
 // ---------------------------------------------------------------------------
 // Pure helpers (exported for tests)

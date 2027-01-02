@@ -2,6 +2,7 @@
 import { AREAS, AREA_TITLE, areaOf, countRules } from './areas.js';
 import type { ScanResult } from './scan.js';
 import type { Severity } from './types.js';
+import { VERSION } from './version.js';
 
 const SARIF_LEVEL: Record<Severity, 'error' | 'warning' | 'note'> = {
   critical: 'error',
@@ -13,7 +14,7 @@ const SARIF_LEVEL: Record<Severity, 'error' | 'warning' | 'note'> = {
 const SECURITY_SCORE: Record<Severity, string> = { critical: '9.5', high: '7.5', medium: '5.0', low: '2.0' };
 
 /** `prefix`: the project's folder inside the repository, because code scanning wants paths from the repository top. */
-export function toSarif(result: ScanResult, toolVersion = '0.1.2', prefix = ''): object {
+export function toSarif(result: ScanResult, toolVersion = VERSION, prefix = ''): object {
   return {
     $schema: 'https://json.schemastore.org/sarif-2.1.0.json',
     version: '2.1.0',
@@ -57,12 +58,27 @@ export function toSarif(result: ScanResult, toolVersion = '0.1.2', prefix = ''):
 }
 
 /** The joke, in one line, for people at a terminal. Never "safe": a clean result only means these rules found nothing. */
-export function verdict(counts: ScanResult['counts'], toRead = 0): string {
+export function verdict(counts: ScanResult['counts'], toRead = 0, hidden = ''): string {
+  return `${judge(counts, toRead, !!hidden)}${hidden ? ` ${hidden}` : ''}`;
+}
+
+function judge(counts: ScanResult['counts'], toRead: number, hides: boolean): string {
   const n = (k: number, what: string) => `${k} ${what} problem${k === 1 ? '' : 's'}`;
   if (counts.critical) return `You're cooked. ${n(counts.critical, 'critical')} to fix before anyone uses this.`;
   if (counts.high) return `Getting cooked. ${n(counts.high, 'high')} to fix before launch.`;
   if (counts.medium + counts.low) return `Lightly toasted. Nothing critical or high, ${counts.medium + counts.low} smaller thing${counts.medium + counts.low === 1 ? '' : 's'} to tidy.`;
+  if (hides) return toRead ? `Nothing new or open, but ${toRead} place${toRead === 1 ? '' : 's'} still need${toRead === 1 ? 's' : ''} your eyes.` : 'Nothing new or open.';
   return toRead ? `Not cooked so far. ${toRead} place${toRead === 1 ? '' : 's'} still need${toRead === 1 ? 's' : ''} your eyes.` : 'Not cooked. These rules found nothing.';
+}
+
+/** What a result leaves out: older problems that were asked to be hidden, and silenced ones. Empty when there is nothing. */
+export function hiddenText(r: Pick<ScanResult, 'baselined' | 'older' | 'suppressed'>): string {
+  const out: string[] = [];
+  const bad = [r.older.critical && `${r.older.critical} critical`, r.older.high && `${r.older.high} high`].filter(Boolean).join(' and ');
+  if (r.baselined) out.push(`${r.baselined} older problem${r.baselined === 1 ? ' is' : 's are'} still there${bad ? `, ${bad}` : ''}.`);
+  const silenced = r.suppressed.filter((f) => areaOf(f.rule) !== 'tidy').length;
+  if (silenced) out.push(`${silenced} ${silenced === 1 ? 'problem was' : 'problems were'} silenced with a reason.`);
+  return out.join(' ');
 }
 
 export interface TextOptions {
@@ -73,6 +89,7 @@ export interface TextOptions {
 
 /** With more clean-up notes than this, the text counts them instead of listing them. */
 const TIDY_LISTED = 5;
+const SILENCED_LISTED = 10;
 
 export function toText(result: ScanResult, opts: TextOptions = {}): string {
   const c = (code: string, s: string) => (opts.color ? `\x1b[${code}m${s}\x1b[0m` : s);
@@ -97,12 +114,20 @@ export function toText(result: ScanResult, opts: TextOptions = {}): string {
       lines.push('');
     }
   }
-  if (!result.findings.length) lines.push(c('32', 'No problems found.'), '');
+  const hidden = hiddenText(result);
+  if (!result.findings.length) lines.push(hidden ? 'Nothing new or open.' : c('32', 'No problems found.'), '');
+  const silenced = result.suppressed.filter((f) => areaOf(f.rule) !== 'tidy');
+  if (silenced.length) {
+    lines.push(c('1', `Silenced, so not counted (${silenced.length})`));
+    for (const f of silenced.slice(0, SILENCED_LISTED)) lines.push(`         ${f.severity} ${f.file}:${f.line} ${f.rule}: "${f.reason}"`);
+    if (silenced.length > SILENCED_LISTED) lines.push(`         and ${silenced.length - SILENCED_LISTED} more`);
+    lines.push('');
+  }
   const { counts } = result;
   lines.push(
-    `${c('1', `Score ${result.score}/100`)}  ·  ${counts.critical} critical, ${counts.high} high, ${counts.medium} medium, ${counts.low} low` +
+    `${c('1', `Score ${result.score}/100`)}${result.baselined ? ' for the whole project' : ''}  ·  ${result.baselined ? 'new: ' : ''}${counts.critical} critical, ${counts.high} high, ${counts.medium} medium, ${counts.low} low` +
       (result.suppressed.length ? `  ·  ${result.suppressed.length} suppressed` : '') +
-      (result.baselined ? `  ·  ${result.baselined} in baseline` : ''),
+      (result.baselined ? `  ·  ${result.baselined} older` : ''),
   );
   lines.push(
     c('2', `${result.index.files} files (${result.index.parsed} parsed, ${result.index.unchanged} unchanged) · scanned in ${result.ms} ms`),

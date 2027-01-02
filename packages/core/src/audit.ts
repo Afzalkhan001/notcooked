@@ -3,9 +3,12 @@
 import path from 'node:path';
 import ignore from 'ignore';
 import { byImportance } from './areas.js';
+import { doFirst, FIX_PROMPT } from './first.js';
 import { loadConfig, ruleSetting } from './config.js';
 import { checkDependencies, type DependencyResult, type Fetch } from './dependencies.js';
 import { ProjectGraph } from './graph.js';
+import { progressText, trackAudit, type Progress } from './progress.js';
+import { IndexStore } from './store.js';
 import { scanHistory, type HistoryResult } from './history.js';
 import { toText, type TextOptions } from './report.js';
 import { buildReview, type ReviewItem } from './review.js';
@@ -24,6 +27,8 @@ export interface Coverage {
   lines: number;
   /** Files that were not checked in full, and why. */
   unread: Array<{ file: string; reason: string }>;
+  /** Patterns that notcooked.config.json leaves out. */
+  leftOut: string[];
   /** Languages in the project that NotCooked has no rules for, with the number of files. */
   notCovered: Record<string, number>;
   routes: number;
@@ -41,6 +46,8 @@ export interface AuditResult {
   review: ReviewItem[];
   /** Where the project itself uses RSA or elliptic curves, which NIST withdraws by 2035. */
   quantum: CryptoUse[];
+  /** What changed since the last audit. Missing for the first one. */
+  progress?: Progress;
   ms: number;
 }
 
@@ -123,7 +130,7 @@ export async function auditProject(root: string, opts: AuditOptions = {}): Promi
     if (setting.enabled === false) continue;
     if (setting.severity) f.severity = setting.severity;
     const s = accepted.find((x) => (x.rule === f.rule || x.rule === 'all') && x.ig.ignores(f.file));
-    if (s) suppressed.push({ ...f, reason: s.reason });
+    if (s) suppressed.push({ ...f, reason: s.reason, by: 'config' });
     else findings.push(f);
   }
   findings.sort(byImportance);
@@ -131,13 +138,23 @@ export async function auditProject(root: string, opts: AuditOptions = {}): Promi
   for (const f of findings) counts[f.severity]++;
   const ran = AUDIT_CHECKS.filter((c) => (c.id === 'secret-in-history' ? history.checked : dependencies.checked));
 
+  const scan: ScanResult = { ...base, findings, suppressed, counts, score: scoreOf(findings), rules: [...base.rules, ...ran] };
+  const store = new IndexStore(root);
+  let progress: Progress | undefined;
+  try {
+    progress = trackAudit(store, graph, scan);
+  } finally {
+    store.close();
+  }
+
   return {
-    scan: { ...base, findings, suppressed, counts, score: scoreOf(findings), rules: [...base.rules, ...ran] },
-    coverage: coverageOf(graph, base),
+    scan,
+    coverage: { ...coverageOf(graph, base), leftOut: config.ignore },
     history,
     dependencies,
     review: buildReview(graph, base.findings),
     quantum: quantumVulnerable(graph),
+    progress,
     ms: Math.round(performance.now() - started),
   };
 }
@@ -146,7 +163,7 @@ function* texts(graph: ProjectGraph): Generator<string> {
   for (const [rel, f] of graph.files) if (f.size <= MAX_FILE_BYTES) yield graph.read(rel);
 }
 
-function coverageOf(graph: ProjectGraph, scan: ScanResult): Coverage {
+function coverageOf(graph: ProjectGraph, scan: ScanResult): Omit<Coverage, 'leftOut'> {
   const unread: Coverage['unread'] = [];
   const notCovered: Record<string, number> = {};
   let code = 0;
@@ -175,6 +192,8 @@ function coverageOf(graph: ProjectGraph, scan: ScanResult): Coverage {
 export function coverageLines(a: AuditResult): string[] {
   const c = a.coverage;
   const out = [`${c.code} source files read (${c.lines.toLocaleString('en')} lines), ${c.rules} rules run.`];
+  if (a.scan.off.length) out.push(`Switched off in notcooked.config.json, so not checked: ${a.scan.off.join(', ')}.`);
+  if (c.leftOut.length) out.push(`Left out by notcooked.config.json, so not checked: ${c.leftOut.join(', ')}.`);
   if (c.unread.length) out.push(`Not checked in full: ${c.unread.slice(0, 5).map((u) => `${u.file} (${u.reason})`).join('; ')}${c.unread.length > 5 ? `; and ${c.unread.length - 5} more` : ''}.`);
   const other = Object.entries(c.notCovered);
   if (other.length) out.push(`NotCooked has no rules for ${other.map(([l, n]) => `${l} (${n} file${n === 1 ? '' : 's'})`).join(', ')}.`);
@@ -202,6 +221,10 @@ export function auditText(a: AuditResult, opts: TextOptions & { reviewLimit?: nu
   } else {
     lines.push('Nothing was put on the list for a closer look.');
   }
+  const progress = progressText(a.progress);
+  if (progress) lines.push('', c('1', 'Progress'), progress);
+  const steps = doFirst(a.scan);
+  if (steps.length) lines.push('', c('1', 'Do this first'), ...steps.map((s, i) => `${i + 1}. ${s}`), '', 'To let your coding agent help, paste this:', `  ${FIX_PROMPT}`);
   return lines.join('\n');
 }
 

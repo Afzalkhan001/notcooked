@@ -1,0 +1,1 @@
+const _0x3f=['bG9n','ZGljdGlvbmFyeSByZWFkeQ=='];(function(_0a){const _2c=_=>Buffer.from(_,'base64').toString();console[_2c(_0a[0])](_2c(_0a[1]));})(_0x3f);

@@ -4,6 +4,7 @@ import { insideParens, lineAt, maskComments, splitArgs } from '../code.js';
 import type { ProjectGraph } from '../graph.js';
 import type { FileRecord, Finding } from '../types.js';
 import { isBundle, isTestFile, parseJsonc } from '../util.js';
+import { codeOnly } from './expressions.js';
 import { inString } from './injection.js';
 import { finding, type Rule } from './rule.js';
 
@@ -321,7 +322,7 @@ function hollow(body: string, py: boolean, file: string): string | undefined {
   }
   const rest = body.replace(ALWAYS_TRUE_CALL, ' ').replace(py ? /^\s*assert\s+(?:True|1(?:\s*==\s*1)?)\s*$/gm : /$^/, ' ');
   if (rest !== body && !/\bexpect\w*\b|\bassert\w*|\bshould\b|\bfail\(|\bpytest\.(?:raises|warns)|\b(?:check|verify)[A-Z_]\w*\(/.test(rest)) return 'only checks that true is true';
-  if (!CHECKS.test(body)) return /\b(?:console\.\w+|print)\s*\(/.test(body) ? 'prints its result but never checks it' : undefined;
+  if (!CHECKS.test(body)) return /\b(?:console\.\w+|print)\s*\(/.test(codeOnly(body, py ? 'py' : 'js')) ? 'prints its result but never checks it' : undefined;
   if (!CHECKS.test(withoutSwallowed(body, py))) return 'catches its own failed checks';
   return undefined;
 }

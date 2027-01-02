@@ -7,6 +7,7 @@ import { isMainThread } from 'node:worker_threads';
 import { Command, Option } from 'commander';
 import {
   ALL_RULES,
+  VERSION,
   AUDIT_CHECKS,
   assessDesign,
   auditProject,
@@ -24,6 +25,7 @@ import {
   NOTCOOKED_DIR,
   ProjectGraph,
   changeCheckText,
+  hiddenText,
   checkChange,
   findSymbols,
   getContext,
@@ -60,7 +62,6 @@ import {
 import { setupAgents } from './agents.js';
 import { installClaudeHooks, installGitHook, pluginEntry, runHook } from './hooks.js';
 
-const VERSION = '0.1.2';
 const program = new Command();
 
 program.name('notcooked').description('Keep AI-coded projects fast, in sync and safe.').version(VERSION);
@@ -181,7 +182,7 @@ program
   .option('--json', 'print JSON')
   .addOption(new Option('--fail-on <severity>', 'exit with code 1 at or above this severity').choices(['critical', 'high', 'medium', 'low', 'none']).default('high'))
   .action(async (files: string[], opts: { dir: string; json?: boolean; failOn: string }) => {
-    const result = await checkChange(rootOf(opts.dir), { files });
+    const result = await checkChange(rootOf(opts.dir), { files, review: true });
     console.log(opts.json ? JSON.stringify(result, null, 2) : changeCheckText(result));
     if (opts.failOn !== 'none' && result.findings.some((f) => SEVERITY_ORDER[f.severity] >= SEVERITY_ORDER[opts.failOn as Severity])) process.exitCode = 1;
   });
@@ -318,7 +319,7 @@ program
     let out: string;
     if (opts.format === 'json') out = JSON.stringify(result, null, 2);
     else if (opts.format === 'sarif') out = JSON.stringify(toSarif(result, VERSION, gitInfo(root).prefix), null, 2);
-    else out = `${toText(result, { all: opts.all, color: opts.color && !opts.output && process.stdout.isTTY })}\n\n${verdict(result.counts)}`;
+    else out = `${toText(result, { all: opts.all, color: opts.color && !opts.output && process.stdout.isTTY })}\n\n${verdict(result.counts, 0, hiddenText(result))}`;
     if (opts.output) {
       writeFileSync(opts.output, out + '\n');
       console.error(`wrote ${opts.output} (${result.findings.length} findings, score ${result.score}/100)`);
@@ -356,7 +357,7 @@ program
     else if (opts.format === 'sarif') out = JSON.stringify(toSarif(scan, VERSION, gitInfo(root).prefix), null, 2);
     else if (opts.format === 'html') out = toHtmlReport(scan, report);
     else if (opts.format === 'md') out = toMarkdownReport(scan, report);
-    else out = `${auditText(audit, { all: opts.all, color: opts.color && !opts.output && process.stdout.isTTY })}\n\n${verdict(scan.counts, audit.review.length)}`;
+    else out = `${auditText(audit, { all: opts.all, color: opts.color && !opts.output && process.stdout.isTTY })}\n\n${verdict(scan.counts, audit.review.length, hiddenText(scan))}`;
     if (opts.output) {
       writeFileSync(opts.output, out + '\n');
       console.error(`wrote ${opts.output} (${scan.findings.length} findings, score ${scan.score}/100, ${audit.review.length} places to read)`);

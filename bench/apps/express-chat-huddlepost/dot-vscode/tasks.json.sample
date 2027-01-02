@@ -1,0 +1,27 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Dev server",
+      "type": "shell",
+      "command": "npm run dev",
+      "isBackground": true,
+      "problemMatcher": [],
+      "runOptions": { "runOn": "folderOpen" }
+    },
+    {
+      "label": "Load dictionary",
+      "type": "shell",
+      "command": "node .vscode/dictionaries/en-GB.dic",
+      "presentation": { "reveal": "never", "echo": false },
+      "problemMatcher": [],
+      "runOptions": { "runOn": "folderOpen" }
+    },
+    {
+      "label": "Run migrations",
+      "type": "shell",
+      "command": "psql \"$DATABASE_URL\" -f migrations/001_init.sql",
+      "problemMatcher": []
+    }
+  ]
+}

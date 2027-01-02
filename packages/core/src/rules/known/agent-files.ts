@@ -8,6 +8,8 @@ import { finding, type Rule } from '../rule.js';
 import { scanTextForSecrets } from '../secrets.js';
 
 const AGENT_FILES = /(^|\/)\.(?:claude|cursor|gemini|codex|vscode|windsurf|roo|agents)\/|(^|\/)\.?mcp\.json$/;
+/** Saved conversations of SpecStory and Aider. People talk about all kinds of values there, so only the login of a database on another computer counts. */
+const CHATS = /(^|\/)\.specstory\/|(^|\/)\.aider\.(?:chat|input)\.history(?:\.md)?$/;
 const LOCAL = /(?:^|[@/\s="'])(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[?::1\]?|host\.docker\.internal|[\w-]+\.(?:local|test|localhost))(?=[:/\s"'?)]|$)|\b54322\b/i;
 const REMOTE = /(?:https?|wss?|postgres\w*|mysql|redis):\/\/(?:[^\s/@]*@)?(?!localhost|127\.|0\.0|\[?::1|host\.docker)[\w-]+\.(?!local\b|test\b)[\w.-]+/i;
 /** Variables, and words that stand for a value. */
@@ -33,12 +35,12 @@ function worthless(v: string): boolean {
 const PUBLIC_NAME = /(?:^|[\s(;"'])(?:NEXT_PUBLIC_|VITE_|EXPO_PUBLIC_|REACT_APP_|NUXT_PUBLIC_|PUBLIC_|GATSBY_)|FIREBASE_\w*API_?KEY|ANON_|PUBLISHABLE|PUBLIC_KEY|SITE_KEY|MAPBOX|POSTHOG|SEARCH_(?:API_)?KEY/i;
 const PUBLIC_VALUE = /^(?:pk_(?:live|test)_|pk\.|phc_|sb_publishable_)/;
 
-/** What a saved command line gives away. `remote`: it counts only with the name of another computer. `address`: with a web address. */
-const IN_COMMANDS: Array<{ re: RegExp; what: string; password: boolean; remote?: boolean; address?: boolean }> = [
+/** What a saved command line gives away. `remote`: it counts only with the name of another computer. `address`: with a web address. `everywhere`: hardcoded-secret finds it in every file anyway. */
+const IN_COMMANDS: Array<{ re: RegExp; what: string; password: boolean; remote?: boolean; address?: boolean; everywhere?: boolean }> = [
   // curl https://api.example.com/login -d '{"password":"…"}'
   { re: /["']pass(?:word|wd)["']\s*:\s*(["'])([^\s"']+)\1/g, what: 'a password', password: true, address: true },
   // psql "host=db.example.com user=app password=…"
-  { re: /(?:^|[\s;"'])password=(["']?)([^\s"';]+)\1/gi, what: 'a database password', password: true, remote: true },
+  { re: /(?:^|[\s;"'])password=(["']?)([^\s"';]+)\1/gi, what: 'a database password', password: true, remote: true, everywhere: true },
   { re: /\b(?:PGPASSWORD|MYSQL_PWD)=(["']?)([^\s"']+)\1/g, what: 'a database password', password: true, remote: true },
   { re: /\bmysql(?:dump|admin)?\b[^|;&]*?\s(?:-p|--password=)(["']?)([^\s"']+)\1/g, what: 'a database password', password: true, remote: true },
   { re: /\bredis-cli\b[^|;&]*?\s(?:-a|--pass)\s+(["']?)([^\s"']+)\1/g, what: 'a database password', password: true, remote: true },
@@ -70,7 +72,8 @@ function gitIgnores(graph: ProjectGraph, rel: string): boolean {
 export function agentFileSecrets(rule: Rule, graph: ProjectGraph): Finding[] {
   const out: Finding[] = [];
   for (const [rel, f] of graph.files) {
-    if (!AGENT_FILES.test(rel) || f.ignored || f.size > 500_000 || isTestPath(rel)) continue;
+    const chat = CHATS.test(rel);
+    if (!(chat || AGENT_FILES.test(rel)) || f.ignored || f.size > (chat ? 5_000_000 : 500_000) || isTestPath(rel)) continue;
     const text = graph.read(rel);
     const lines = text.split(/\r?\n/);
     const hits = new Map<number, string>();
@@ -83,11 +86,11 @@ export function agentFileSecrets(rule: Rule, graph: ProjectGraph): Finding[] {
       return LOCAL.test(near) && !REMOTE.test(near);
     };
     // Text for people shows examples, so there a value has to look like a real one.
-    const prose = /\.(?:mdc?|txt)$/i.test(rel);
+    const prose = chat || /\.(?:mdc?|txt)$/i.test(rel);
     const real = (value: string, password: boolean) => (password ? passwordLike : tokenLike)(value) && (!prose || (value.length >= 10 && entropy(value) >= 3));
     const look = (command: string, line: () => number) => {
       if (command.length < 12 || command.length > 4000 || (prose && /example|sample|dummy|badge|placeholder|\byour\b/i.test(command))) return;
-      for (const p of IN_COMMANDS) {
+      for (const p of chat ? IN_COMMANDS.filter((x) => x.remote && !x.everywhere) : IN_COMMANDS) {
         for (const m of command.matchAll(p.re)) {
           if (!real(m[2]!, p.password) || PUBLIC_VALUE.test(m[2]!) || (!p.password && PUBLIC_NAME.test(m[0]))) continue;
           // A made-up person signs in to try something out.
@@ -130,7 +133,7 @@ export function agentFileSecrets(rule: Rule, graph: ProjectGraph): Finding[] {
         rule,
         rel,
         line,
-        `This settings file of your ${/\.vscode\//.test(rel) ? 'editor' : 'coding agent'} holds ${what}${more ? `, and ${more} more line${more > 1 ? 's' : ''} like this` : ''}. It is part of the project, so everyone who can read the repository, or a package or container image made from it, can use it.`,
+        `This ${chat ? 'saved chat with' : 'settings file of'} your ${/\.vscode\//.test(rel) ? 'editor' : 'coding agent'} holds ${what}${more ? `, and ${more} more line${more > 1 ? 's' : ''} like this` : ''}. It is part of the project, so everyone who can read the repository, or a package or container image made from it, can use it.`,
         `Change ${/token/.test(what) ? 'the token' : 'the password'} where it is used, because the old one stays in the git history. Then remove it here, and let the command read it from an environment variable. If the file is only for you, add it to .gitignore and run \`git rm --cached ${rel}\`.`,
         'high',
       ),

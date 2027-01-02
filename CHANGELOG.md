@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- **A silenced check no longer looks like a fix.** Claude Code asks you before an edit adds a `notcooked-ignore` note, switches a rule off or leaves files out. Scans, audits and `notcooked check` list what is silenced, with the reason.
+- **Half a fix is named as half.** After a change, `notcooked check` also lists what rules cannot decide about the endpoints you changed, such as "signed in, but is this record theirs?".
+- **Older problems are not hidden.** `--new` and `--base`, and the GitHub Action on pull requests, now say how many older problems are still there. Before, they could say that nothing was found.
+- **The audit ends with what to do first:** at most three steps, grouped by cause, including what only you can do, and a prompt for your agent.
+- **Progress.** An audit says what is gone and what is new since the last one. A problem that was only silenced or left out does not count as fixed.
+- The reading list sees ids that come from the request body, and no longer takes a sign-in helper for an ownership check.
+- **Ten new checks:** `open-when-unset`, `unpaid-access`, `repeated-webhook`, `reset-link-host`, `mail-html`, `open-socket`, `open-mcp`, `runs-on-open`, `agent-redirect` and `install-guard-off`.
+- `jwt-unverified` finds Supabase's `getSession()` where it decides what the service key hands out, `sql-injection` finds visitors' text in `.or()` filters, `hidden-instructions` finds open orders to keep something from you, and `ci-untrusted` finds steps that send away all secrets.
+- **Improved after the first run on three unseen apps:** `auth-missing` follows FastAPI checks that depend on other checks and takes a one-time link as proof, `sql-injection` reports the query instead of the wrapper that runs it, `client-price` lets the buyer choose how many, `phantom-package` reads Python package lists past names with brackets, `known-login` follows helpers that read a setting, and `hollow-test` ignores code samples inside tests.
+- `hardcoded-secret` also reads saved chats of SpecStory and Aider.
+- `agent-unleashed` follows what current versions do: `bypassPermissions` in a project is now medium, because Claude Code ignores it there since version 2.1.257.
+- `exploited-package` knows the holes in TanStack Start and the Auth.js betas.
+
 ## 0.1.2
 
 - **Cloud:** NotCooked reads Terraform, CloudFormation, SAM, Serverless, CDK, Pulumi, Bicep, Kubernetes and compose files for AWS, Azure and Google Cloud. New rules: `open-port`, `open-trust`, `cloud-admin`, `secret-in-image`, `host-access` and `self-trigger-loop`.

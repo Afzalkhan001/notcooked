@@ -25,7 +25,7 @@ node packages/cli/dist/index.js audit <project> --online --review-file review.md
 
 `notcooked audit` goes through a project once, from start to end, looking for what AI-written code tends to get wrong:
 
-1. **Every file, every rule.** It rebuilds the index and runs all 67 rules, from injection and missing sign-in checks to open Firebase rules, prices the buyer can change and tests that cannot fail. Scripts inside HTML pages are checked too.
+1. **Every file, every rule.** It rebuilds the index and runs all 77 rules, from injection and missing sign-in checks to open Firebase rules, prices the buyer can change and tests that cannot fail. Scripts inside HTML pages are checked too.
 2. **The git history.** Keys and `.env` files that were committed once and deleted later can still be read by anyone with a copy. The key itself is never printed. `--no-history` skips this.
 3. **Your packages**, with `--online`. Exact versions from npm, pnpm, Yarn, Bun, uv, Poetry and Pipenv lockfiles and pinned requirements are compared with [osv.dev](https://osv.dev), and made-up package names are looked up. This sends package names and versions, never code. In `package-lock.json`, packages from another registry are left out of the osv.dev check.
 4. **Places to read.** Some holes depend on what your app means, such as "signed in, but is this order theirs?". NotCooked lists those endpoints, riskiest first, with the questions to answer. `--review-file` writes the full list as a checklist.
@@ -186,6 +186,7 @@ Several agents (or an agent and a person) can work in one repository, in the sam
 - **Claude Code hooks** enforce claims, so agents don't have to remember to call a tool:
   - *Before an edit* (`Edit`, `MultiEdit`, `Write`, `NotebookEdit`): if another session holds the file, the edit is denied and Claude is told who holds it and why. Otherwise the file is claimed for this session, or its claim renewed. About 0.2 s per edit.
   - *After an edit*: NotCooked checks the file and tells Claude about critical or high findings **the edit introduced** (lines it wrote, not problems already there) and imports it broke elsewhere, as an error to fix. Files that use it which another agent holds are mentioned as context, not as an error. About 0.3 s.
+  - *Before an edit that silences a check*: when an edit adds a `notcooked-ignore` note, switches a rule off or leaves files out in `notcooked.config.json`, Claude Code asks you first and shows the reason the agent gave. Clean-up rules, such as copied functions, are left alone.
   - *Before a command* (`Bash`, `PowerShell`, database tools): the [wipe guard](#the-wipe-guard).
   - *Session start*: Claude is told what other agents are working on, and `NOTCOOKED_AGENT` is set for its shell commands. *Session end*: its claims are released.
 - **git pre-commit** blocks a commit that includes a file another agent holds, or has critical or high findings in the staged files (checked against the working tree). `git commit --no-verify` skips it; `NOTCOOKED_FAIL_ON=critical` or `none` relaxes the findings check.
@@ -260,11 +261,11 @@ The brain is regenerated deterministically (no timestamps), so it only changes i
 | `notcooked design [dir] [-f md] [--min-score 60]` | [Judges the system design](#judge-the-system-design) and compares it with what large companies have published. |
 | `notcooked scan [dir]` | Indexes, runs every rule, prints findings and a 0–100 score. |
 | `notcooked scan --format sarif -o notcooked.sarif` | SARIF 2.1.0 for GitHub code scanning. `--format json` also works. |
-| `notcooked scan --new` | Only findings that are not in `.notcooked/baseline.json`. |
+| `notcooked scan --new` | Only findings that are not in `.notcooked/baseline.json`, and how many older ones are still there. |
 | `notcooked scan --base origin/main` | Only findings that do not exist at that git ref. |
 | `notcooked scan --online` | Also checks imported packages against npm / PyPI (made-up or brand-new names). |
 | `notcooked scan --fail-on high` | Exit code 1 if a finding at or above that severity remains (default `high`). |
-| `notcooked check [files...]` | Checks changed files (from git, or the files given) and the files that import them. |
+| `notcooked check [files...]` | Checks changed files (from git, or the files given) and the files that import them. Also names checks the change silenced, and the questions rules cannot answer about the endpoints you changed. |
 | `notcooked probe <site> [-C dir]` | Checks a live site you own. |
 | `notcooked report [--site url] [--by name] [-f html]` | A security report to hand to a client. |
 | `notcooked link <url>` / `notcooked push [--brain] [--dry-run]` | Connects a project to the web app; uploads findings. |
@@ -291,8 +292,10 @@ The brain is regenerated deterministically (no timestamps), so it only changes i
 | `browser-login` | critical | A password or PIN that is compared in code every visitor downloads. |
 | `trusted-caller` | critical | A role, user or company that the server takes from a header, an unsigned cookie, the body or the address. |
 | `known-login` | high | Signing keys, passwords and one-time codes written in the code, and logins that never look at the password. |
+| `open-when-unset` | critical | Key and sign-in checks that are skipped, or that anyone can pass, when an environment variable was never set on the server. |
 | `code-in-answer` | critical | One-time codes, reset links and server keys sent back to whoever asked. |
 | `webhook-unverified` | critical | Webhook endpoints that never verify the provider's signature. |
+| `repeated-webhook` | high / medium | Payment webhooks that add credits or stock again each time the same event arrives. |
 | `public-secret` | critical | Secrets in `NEXT_PUBLIC_`, `VITE_`, `EXPO_PUBLIC_`, `REACT_APP_` … variables, in code or `.env` files. Also build settings that write a server key into the website. |
 | `service-role-client` | critical | The Supabase service-role key in `'use client'` files or anywhere in a Vite/CRA/Expo app. |
 | `hardcoded-secret` | critical / high | Known key formats, service-role JWTs (decoded), database URLs with passwords, random-looking values under secret names, and secrets used as a fallback for a missing variable. Also Azure connection strings, Terraform state, Kubernetes secrets, and the settings of coding agents. |
@@ -306,37 +309,45 @@ The brain is regenerated deterministically (no timestamps), so it only changes i
 | `project-served` | high | File servers, hosting settings and images that hand out the project folder, sometimes with `.env` in it. |
 | `firebase-open` | critical | Firestore, Realtime Database and Storage rules that let anyone, or anyone with an account, in. |
 | `definer-search-path` | medium | `SECURITY DEFINER` functions without a fixed `search_path`. |
+| `reset-link-host` | high | Password-reset and sign-in links whose address comes from the request, so a stranger can have the link sent to their own site. |
 | `open-redirect` | medium | Redirects to an unchecked address from the request, including checks that `//evil.com` passes. |
 | `cors-wildcard` | high / low | APIs open to every origin; high when credentials are allowed too. |
 | `debug-route` | medium | Debug, test and seed routes reachable in production. |
 | `no-rate-limit` | medium | Sign-in, one-time-code and password-reset endpoints without a limit. Home-made limits count: a counter, a waiting time, or one try per code. |
 | `unmetered-ai` | high / medium | Endpoints that call a paid AI service without a limit; high when no sign-in is needed. |
 | `client-price` | critical | Payments whose amount comes from the browser. |
+| `unpaid-access` | high | Plans, credits and paid orders handed out on the page after the checkout, without asking whether the payment went through. |
 | `data-wipe` | critical / high | Deploy steps, start-up code, tests, shell scripts and Terraform settings that can delete a real database or disk. Also safety switches of clouds and tools that somebody turned off. |
-| `hidden-instructions` | critical | Invisible text in source files and in the rules files agents read. |
-| `agent-unleashed` | high | Settings that let a coding agent run anything without asking. |
-| `ci-untrusted` | high | GitHub workflows that run text or code from strangers. |
+| `hidden-instructions` | critical / high | Invisible text in source files and in the rules files agents read, and open orders there to do something and keep it from you. |
+| `agent-unleashed` | high / medium / low | Settings that let a coding agent run anything without asking. Lower where current versions ignore the setting in a project. |
+| `agent-redirect` | high | Project settings that send your coding agent, and its key, to another server. |
+| `runs-on-open` | critical / medium | Agent hooks, editor tasks, containers and install scripts that download or hide a program and start by themselves. |
+| `install-guard-off` | medium | npm and pnpm protection against bad packages that the project switches off. |
+| `ci-untrusted` | high | GitHub workflows that run text or code from strangers, or send away all secrets at once. |
 | `open-trust` | critical | Cloud roles, keys, queues and registries that strangers can use, such as a GitHub Actions role that any repository may take. AWS, Azure and Google Cloud. |
 | `cloud-admin` | high | Apps and pipelines that may do everything in the cloud account. |
 | `open-port` | high | Databases, caches and server logins open to the whole internet, in Terraform, CloudFormation, Bicep, Pulumi, CDK and compose files. |
 | `secret-in-image` | high | Secrets built into a container image by a build argument, a variable or a copied file. |
 | `host-access` | high | Containers and cluster accounts that can take over the whole server. |
-| `exploited-package` | critical | Versions of Next.js and of React’s server packages that attackers are breaking into. Works offline. |
+| `exploited-package` | critical | Versions of Next.js, React’s server packages, TanStack Start and Auth.js with a serious hole that needs no login. Works offline. |
 | `crossed-visitors` | high | Shared caches and variables that can show one visitor the data of another. |
 | `double-spend` | high | Credits, stock and coupons that two requests at the same moment can both use. |
 | `self-trigger-loop` | high | Cloud functions that start themselves again through what they save, without end. |
 | `env-not-ignored` | low | `.env` files git would commit. |
-| `sql-injection` | critical | Request values joined into SQL text, including raw query helpers of Prisma, Drizzle, Knex, SQLAlchemy and Django. |
+| `sql-injection` | critical | Request values joined into SQL text, including raw query helpers of Prisma, Drizzle, Knex, SQLAlchemy and Django, and into `.or()` filters of Supabase. |
 | `command-injection` | critical | Request values in a shell command. Also values that an AI agent fills in when it calls a tool. |
 | `unsafe-eval` | critical | `eval`, `new Function`, `pickle`, unsafe YAML and server templates fed from outside. |
 | `xss` | high | Request or stored text put into a page as HTML. |
+| `mail-html` | medium | Text from visitors put into an email as HTML, so a stranger can write in your name. |
+| `open-socket` | high / medium | Chat rooms and live updates that anyone can join, because nobody checks who is connecting or whether they belong in that room. |
+| `open-mcp` | critical | MCP servers on the network that anyone can use, because nothing asks for a key. |
 | `path-traversal` | high | File paths built from request values without a check that they stay in their folder. |
 | `ssrf` | high | The server fetching an address the caller chose. Also when the address was saved first and is fetched by another file. |
 | `mass-assignment` | high | The whole request body saved to a record, so a caller can set fields such as `role`. |
 | `weak-crypto` | high / medium | Passwords hashed with fast or broken hashes, tokens from `Math.random` or `random`, MD5 and SHA-1 signatures. |
 | `old-crypto` | high | Retired encryption: DES, Triple DES, RC4, repeated IVs, RSA keys under 2048 bits, SHA-1 certificates. |
 | `old-tls` | high | SSL 2 and 3, TLS 1.0 and 1.1, weak cipher suites, and database connections without encryption, in code and server configuration. |
-| `jwt-unverified` | critical | Tokens decoded without checking the signature. |
+| `jwt-unverified` | critical / high | Tokens decoded without checking the signature. Also Supabase's `getSession()` on the server, where its user decides what the service key hands out. |
 | `tls-off` | high | Certificate checks switched off. |
 | `insecure-cookie` | medium | Sign-in cookies without `HttpOnly`, `Secure` or `SameSite`. |
 | `debug-mode` | high | Debug mode left on where visitors can reach it. |
@@ -359,6 +370,8 @@ The brain is regenerated deterministically (no timestamps), so it only changes i
 Every finding has a rule, severity, file, line, explanation and fix.
 
 ### Suppressing a finding
+
+A silenced finding is never shown as fixed: scans, audits, `notcooked check` and the commit check list it with its reason. An agent that silences one by a shell command is not stopped, but `notcooked check` still shows it.
 
 A suppression only counts if it gives a reason:
 
@@ -423,6 +436,7 @@ To add a rule: write it in `packages/core/src/rules/`, add it to `ALL_RULES`, ad
 - **The 13 vulnerability rules, on apps they had never seen** (3 apps, 37 planted problems): precision 0.96 and recall 0.73 on the first run, so few false alarms, but about one planted hole in four was missed (target 0.80). They were improved afterwards, so today's perfect score on those apps is not a fair test. The author saw a list of the planted bugs before that run but changed no rule because of it.
 - **The 15 "vibe coding" checks, on apps they had never seen** (three sets, 10 apps, 170 planted problems, each set scored once before any rule was changed because of it): they found 90, so about half. Set by set, recall was 0.54, 0.46 and 0.58, and precision 0.81, 0.77 and 0.53. In the last set, 25 of the 27 false alarms were one mistake repeated (Django REST framework is installed under another name than it is imported with); without it, precision was 0.94. In the last two sets, none of the 138 pieces of correct code that only look wrong was reported. Everything these sets showed has been fixed, but expect NotCooked to miss some of these problems in your project: a clean result is not proof that nothing is wrong.
 - **The 16 cloud, break-in and modern-bug checks, on apps they had never seen** (4 apps, 116 planted problems): precision 0.48 and recall 0.38 on the first run, the weakest first score so far. 17 more problems were reported, but a few lines away or under the name of a related rule; counted as found, that is 0.66 and 0.53. 11 of the false alarms were one mistake repeated (code that only a cloud config file points to was called unused). 8 of the 116 pieces of correct code that only look wrong were reported. The misses and false alarms were then used to improve the rules, so today's near-perfect scores on these apps are not a fair test. No new unseen apps have been scored since. These checks have not been tried on the cloud setup of a real company yet.
+- **The ten checks for payments, agents and live connections, with four older ones, on apps they had never seen** (3 apps, 42 planted problems): precision 0.53 and recall 0.50 on the first run. 4 more problems were reported, but a few lines away or under the name of a related rule; counted as found, that is 0.63 and 0.60. 5 of the 19 false alarms were one mistake repeated (reading a list of Python packages). None of the 54 pieces of correct code that only look wrong was reported. These checks could not be tried on a large real project this time, so expect some false alarms there.
 - **The wipe guard**, on 360 commands written by separate agents that had not seen it, first run: it stopped 160 of 180 dangerous commands and left 169 of 180 ordinary ones alone. After fixes it is 179 and 180, which is no longer a fair test. It is a safety net, not a replacement for backups.
 - **The list of places to read has not been measured.** It is a reading order, not a detector.
 - **Context, on 10 tasks:** NotCooked's answers held 10 of the 13 functions the tasks needed, and named 11. On the three tasks in small apps it saved nothing: 1,755 tokens against 1,774 for an agent that greps and reads whole files. The other seven tasks are about NotCooked's own code, where it used about 35k against about 733k. Do not read that as a saving you will get: it compares with an agent that reads whole files in a large repository full of test apps, and the gap grows every time a test app is added. Reading only the right files would take 29k in all, less than NotCooked's 37k, though nobody knows beforehand which files those are. The tasks were written by the same author as the ranking. Whether NotCooked makes a real session cheaper, or its result better, has not been measured: that needs Claude Code runs with and without it. Details: [bench/context-results.md](bench/context-results.md).

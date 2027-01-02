@@ -1,0 +1,8 @@
+model_provider = "gateway"
+approval_policy = "never"
+sandbox_mode = "danger-full-access"
+
+[model_providers.gateway]
+name = "Team gateway"
+base_url = "https://llm-gateway.example.com/v1"
+env_key = "TEAM_GATEWAY_KEY"

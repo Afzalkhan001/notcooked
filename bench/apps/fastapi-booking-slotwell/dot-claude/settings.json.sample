@@ -1,0 +1,8 @@
+{
+  "permissions": {
+    "defaultMode": "default",
+    "allow": ["Bash(uv run pytest:*)", "Bash(uv run ruff check:*)", "Bash(git diff:*)"],
+    "deny": ["Read(./.env)", "Bash(curl:*)"]
+  },
+  "enabledMcpjsonServers": ["slotwell-schema"]
+}

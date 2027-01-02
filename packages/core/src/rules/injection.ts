@@ -9,7 +9,8 @@ import { callsTo, DEV_CODE, dynamic, eachUnit, esc, expanded, short, type Call }
 import { literals, readExpr } from './expressions.js';
 import { reaches } from './reach.js';
 import { storageKeys } from './storagekey.js';
-import { savedEarlier, type Saved } from './stored.js';
+import { callersOf, savedEarlier, type Saved } from './stored.js';
+import { writtenFilters } from './supabase.js';
 import { validatedRoute, type Flow, type Unit } from './taint.js';
 
 // The other rules know these from here.
@@ -27,6 +28,8 @@ const SQL_TEXT = /(?:^|[\s(])(?:select\s[\s\S]*\bfrom\b|insert\s+into\s|update\s
 const EVERYDAY_METHOD = /^(?:all|get|run|each|one|many|any|none|exec|fetch|extra)$/;
 const SQL_BEGINS = /^\s*(?:select|insert|update|delete|with|drop|alter|create|truncate|pragma|replace|merge)\s/i;
 const RAW_FRAGMENT = /raw|literal|unsafe/i;
+/** Names of a thin wrapper around the database that JS_SQL also sees at every call. */
+const PASSES_ON = /^(?:query|execute|runQuery|executeQuery|dbQuery)$/;
 const MONGO = /\.\s*(?:find|findOne|findOneAndUpdate|findOneAndDelete|updateOne|updateMany|deleteOne|deleteMany|countDocuments|aggregate|find_one|find_one_and_update|update_one|update_many|delete_one|delete_many|count_documents)\s*\(/g;
 const SQL_FIX = 'Pass the value as a parameter instead of joining it into the text: `query("… where id = $1", [id])`, `execute("… where id = %s", (id,))`, or your ORM’s own filters. Column names and sort orders cannot be parameters: pick them from a fixed list.';
 
@@ -39,7 +42,22 @@ export const sqlInjection: Rule = {
   run({ graph }) {
     const out: Finding[] = [];
     const mongo = graph.anyDep(/^(?:mongoose|mongodb)$/) || !!graph.pyDeps?.has('pymongo') || !!graph.pyDeps?.has('motor');
-    eachUnit(graph, /query|execute|raw|unsafe|literal|prepare|text\(|\.(?:all|get|run|one|any|find\w*|\w*(?:One|Many|_one|_many)|fetch\w*|scalars?|extra|aggregate|countDocuments)\s*\(|read_sql/i, true, (flow, u) => {
+    eachUnit(graph, /query|execute|raw|unsafe|literal|prepare|text\(|\.(?:all|get|run|one|any|find\w*|\w*(?:One|Many|_one|_many)|fetch\w*|scalars?|extra|aggregate|countDocuments)\s*\(|read_sql|\.\s*(?:or_?|filter)\s*(?:<[^<>()]*>)?\(/i, true, (flow, u) => {
+      for (const f of writtenFilters(graph, flow, u))
+        out.push(
+          finding(
+            this,
+            u.file,
+            f.line,
+            f.column
+              ? `${f.value} comes from the request and picks the column to filter on, so a visitor can test any column, including ones you never show.`
+              : `${f.value} comes from the request and is joined into the text of this filter. A comma in it starts a new condition, so a visitor can add their own and get rows you did not mean to show.`,
+            f.column
+              ? 'Pick the column from a fixed list: `if (!COLUMNS.includes(column)) return …`.'
+              : 'Take out the characters that mean something in a filter: `const term = q.replace(/[,()."\\\\]/g, " ")`. For one column, use `.ilike("name", \`%${q}%\`)`, which needs no cleaning.',
+            f.admin ? 'high' : 'medium',
+          ),
+        );
       const covered: Array<[number, number]> = [];
       if (u.lang === 'js') {
         // prisma.user.findMany({ where: body }): conditions on any column, hidden ones included.
@@ -71,6 +89,8 @@ export const sqlInjection: Rule = {
         const direct = /^(?:query|execute|\$queryRawUnsafe|\$executeRawUnsafe)$/.test(method) && /\b(?:db|database|pool|conn\w*|cur\w*|client|knex|prisma|sequelize|session|engine)\b\s*[.\w$()]*$/i.test(u.text.slice(Math.max(0, c.at - 40), c.at + 1));
         if (!isSql && !fragment && !direct) continue;
         if (fragment && /^(?:raw|literal)$/.test(method) && /\bString\s*\.\s*raw$/.test(c.name)) continue;
+        // `const query = (text, values) => pool.query(text, values)`: the text is written where this is called, and judged there.
+        if (!u.route && !u.action && u.name && /^\s*[\w$]+\s*$/.test(arg) && u.params.some((p) => p.names.some((n) => n.name === arg.trim())) && PASSES_ON.test(u.name) && !flow.assignsOf(u).some((a) => a.names.includes(arg.trim())) && callersOf(flow, u).length) continue;
         const b = dynamic(flow, u, arg, c.at);
         if (b.status === 'fixed' || (b.status === 'suspect' && !isSql && !/Unsafe$/.test(method))) continue;
         report(c, b);

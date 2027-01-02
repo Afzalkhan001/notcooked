@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "dev-logs": {
+      "type": "http",
+      "url": "http://127.0.0.1:4010/mcp"
+    },
+    "payment-docs": {
+      "type": "http",
+      "url": "https://docs.example.com/mcp"
+    }
+  }
+}

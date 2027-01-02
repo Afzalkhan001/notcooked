@@ -103,6 +103,7 @@ export const PY_COMES_WITH: Record<string, string[]> = {
   click: ['flask', 'typer', 'uvicorn'],
   itsdangerous: ['flask'],
   starlette: ['fastapi'],
+  anyio: ['fastapi', 'starlette', 'httpx'],
   pydantic: ['fastapi', 'sqlmodel', 'pydantic-settings', 'openai', 'anthropic'],
   sqlalchemy: ['sqlmodel', 'flask-sqlalchemy', 'alembic'],
   botocore: ['boto3'],

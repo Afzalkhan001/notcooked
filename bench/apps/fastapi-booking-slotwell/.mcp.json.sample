@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "slotwell-schema": {
+      "command": "uv",
+      "args": ["run", "python", "scripts/mcp_schema.py"]
+    }
+  }
+}

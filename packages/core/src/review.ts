@@ -5,6 +5,7 @@ import type { ProjectGraph } from './graph.js';
 import path from 'node:path';
 import { cloudQuestions } from './cloud-review.js';
 import { checkRoutes, helperMatches, isAdminPath, isWebhookPath, JS_AUTH_SIGNAL, onlyMiddleware, PY_AUTH_SIGNAL } from './rules/auth.js';
+import { closing } from './rules/expressions.js';
 import { flowOf, type Unit } from './rules/taint.js';
 import type { Finding } from './types.js';
 
@@ -39,8 +40,13 @@ const TOPICS: Record<Exclude<ReviewTopic, 'cloud'>, { weight: number; why: strin
 
 const DB = /\b(?:prisma|db|supabase|knex|pool|client|session|mongoose|conn|cursor|cur)\b\s*(?:\.\s*\w+)*\s*\(|\.\s*(?:findUnique|findFirst|findMany|findOne|findById\w*|query|execute|select|update|delete|insert|from)\s*\(/;
 const ID_INPUT = /\b(?:params|query|body|searchParams|formData|args|form)\b[^\n]{0,40}\b\w*(?:id|slug|uuid)\b|\[\s*['"]\w*id['"]\s*\]/i;
+/** `const { orderId } = await req.json()`, also through a schema. */
+const ID_IN_BODY = /\{[^{}]*(?:\b(?:id|slug|uuid)|[a-z\d](?:Id|ID|_id|Slug|Uuid))\b[^{}]*\}\s*=\s*[^\n;]{0,80}\b(?:json|formData|parse|safeParse|parseAsync|validate\w*)\s*\(/;
 const OWNER = /\b(?:owner|user|author|customer|member|team|org|organization|tenant|account|workspace|company|creator|created_?by|buyer|seller)_?(?:id|Id|ID)\b|\b(?:owner|author|createdBy|created_by)\b|\b(?:can|assert|ensure|require|check|authorize|is)_?(?:Access|Owner|Own|Member|Permission|Allowed|access|owner|member|permission|view|edit)\w*/;
-const MONEY = /\b(?:price|amount|total|subtotal|discount|refund|credits?|balance|checkout|payout|invoice|coupon|stripe|razorpay|paypal)\w*/i;
+/** Finds the caller, from the request alone. */
+const WHO = /user|session|auth|log(?:ged)?_?in|sign(?:ed)?_?in|caller|viewer|account|token/i;
+const ONLY_REQUEST = /^\s*(?:(?:req|request|res|reply|ctx|context|c|event|headers|cookies)(?:\(\))?\s*,?\s*)*$/;
+const MONEY = /\b(?:paid|payments?|price|amount|total|subtotal|discount|refund|credits?|balance|checkout|payout|invoice|coupon|stripe|razorpay|paypal)\w*/i;
 const SIGN_IN = /reset|forgot|verif(?:y|ication)|magic|otp|invite|signup|sign-?up|register|login|log-?in|sign-?in|password|2fa|mfa/i;
 const AI = /\b(?:openai|anthropic|generateText|streamText|generateObject|chat\.completions|messages\.create|responses\.create|gemini|langchain|ollama|bedrock|completion)\b/i;
 const UPLOAD = /\bmulter\b|\.file\b|\bUploadFile\b|request\.files|\bformData\b[^\n]*\bfile|\bFile\b\s*[;)|]|\bupload\s*\(/;
@@ -69,7 +75,9 @@ export function buildReview(graph: ProjectGraph, findings: Finding[] = []): Revi
         const h = flow.resolve(o.file, m[2]!, m[1]!.replace(/\s|\.$/g, ''));
         if (h && !seen.has(h)) {
           seen.add(h);
-          text += `\n${h.text}`;
+          // `requireUser()` only says who is calling. It cannot know whose record this is, whatever it reads itself.
+          const given = o.unit.text.slice(m.index + m[0].length, closing(o.unit.text, m.index + m[0].length - 1));
+          if (!(WHO.test(m[2]!) && ONLY_REQUEST.test(given))) text += `\n${h.text}`;
           // A wrapper such as withProject(req, …) that calls the function reading the token.
           if (!o.isProtected && helperMatches(graph, h.file, h.text, signal)) o.isProtected = true;
         }
@@ -78,7 +86,7 @@ export function buildReview(graph: ProjectGraph, findings: Finding[] = []): Revi
     const topics: Array<keyof typeof TOPICS> = [];
     const db = DB.test(text);
     const writes = o.writes || WRITE.test(text);
-    const takesId = /[[:<{]\w*(?:id|slug|uuid|key|token)\w*[\]>}]?/i.test(o.path) || ID_INPUT.test(o.text) || !!(o.unit?.action && o.unit.params.some((p) => p.names.some((n) => /id$/i.test(n.name))));
+    const takesId = /[[:<{]\w*(?:id|slug|uuid|key|token)\w*[\]>}]?/i.test(o.path) || ID_INPUT.test(o.text) || ID_IN_BODY.test(o.text) || !!(o.unit?.action && o.unit.params.some((p) => p.names.some((n) => /id$/i.test(n.name))));
     if (o.isProtected && db && takesId && !OWNER.test(text.replace(/\{[^{}]*\}\s*=\s*(?:await\s+)?(?:req|request|params)\b/g, '').replace(/\b(?:(?:req|request)\s*\.\s*)?(?:params|query|body|args|form)\s*(?:\??\.\s*\w+|\[[^\]]*\])/g, ''))) topics.push('ownership');
     if (isAdminPath(o.path)) topics.push('admin');
     if (!o.isProtected && writes && !o.page && !isWebhookPath(o.path) && !SIGN_IN.test(o.path) && !OPEN_BY_NATURE.test(o.path) && !reported.has(`${o.file}:${o.line}`)) topics.push('open');

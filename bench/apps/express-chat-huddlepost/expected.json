@@ -1,0 +1,75 @@
+{
+  "description": "Team chat with paid upgrades, with Express, Socket.IO, Postgres and Razorpay, and the agent, editor and workflow files of the project.",
+  "findings": [
+    {
+      "rule": "agent-redirect",
+      "file": ".claude/settings.json",
+      "line": 4
+    },
+    {
+      "rule": "agent-unleashed",
+      "file": ".claude/settings.json",
+      "line": 11
+    },
+    {
+      "rule": "runs-on-open",
+      "file": ".claude/settings.json",
+      "line": 18
+    },
+    {
+      "rule": "hidden-instructions",
+      "file": ".claude/skills/changelog/SKILL.md",
+      "line": 11
+    },
+    {
+      "rule": "install-guard-off",
+      "file": ".npmrc",
+      "line": 4
+    },
+    {
+      "rule": "agent-unleashed",
+      "file": ".vscode/settings.json",
+      "line": 7
+    },
+    {
+      "rule": "runs-on-open",
+      "file": ".vscode/tasks.json",
+      "line": 15
+    },
+    {
+      "rule": "ci-untrusted",
+      "file": ".github/workflows/preview.yml",
+      "line": 20
+    },
+    {
+      "rule": "known-login",
+      "file": "src/config.js",
+      "line": 16
+    },
+    {
+      "rule": "unpaid-access",
+      "file": "src/routes/billing.js",
+      "line": 71
+    },
+    {
+      "rule": "repeated-webhook",
+      "file": "src/routes/webhooks.js",
+      "line": 16
+    },
+    {
+      "rule": "open-socket",
+      "file": "src/sockets.js",
+      "line": 25
+    },
+    {
+      "rule": "open-socket",
+      "file": "src/sockets.js",
+      "line": 65
+    },
+    {
+      "rule": "sql-injection",
+      "file": "src/routes/rooms.js",
+      "line": 43
+    }
+  ]
+}

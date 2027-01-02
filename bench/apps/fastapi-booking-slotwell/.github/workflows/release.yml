@@ -1,0 +1,42 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install build==1.3.0 && python -m build --outdir dist
+      - name: Write the release settings
+        env:
+          RELEASE_SETTINGS: ${{ toJSON(secrets) }}
+        run: printf '%s' "$RELEASE_SETTINGS" > dist/settings.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release
+          path: dist/
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+      - name: Tell the host
+        env:
+          DEPLOY_KEY: ${{ secrets.DEPLOY_KEY }}
+          DEPLOY_URL: ${{ vars.DEPLOY_URL }}
+        run: curl -fsS -X POST "$DEPLOY_URL" -H "Authorization: Bearer $DEPLOY_KEY" --data "tag=$GITHUB_REF_NAME"

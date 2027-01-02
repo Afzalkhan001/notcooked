@@ -1,0 +1,33 @@
+[project]
+name = "slotwell"
+version = "0.6.0"
+requires-python = ">=3.12"
+dependencies = [
+    "argon2-cffi==25.1.0",
+    "fastapi==0.118.0",
+    "fastmcp==2.13.0",
+    "httpx==0.28.1",
+    "jinja2==3.1.6",
+    "psycopg[binary]==3.2.10",
+    "pydantic[email]==2.11.9",
+    "pydantic-settings==2.11.0",
+    "pyjwt==2.10.1",
+    "python-multipart==0.0.20",
+    "slowapi==0.1.9",
+    "sqlalchemy==2.0.43",
+    "uvicorn[standard]==0.37.0",
+]
+
+[dependency-groups]
+dev = ["pytest==8.4.2", "ruff==0.13.2"]
+
+[tool.uv]
+exclude-newer = "2026-12-20T00:00:00Z"
+index-strategy = "first-index"
+
+[[tool.uv.index]]
+url = "https://pypi.org/simple"
+default = true
+
+[tool.ruff]
+line-length = 120

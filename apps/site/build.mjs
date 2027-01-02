@@ -113,12 +113,12 @@ function readFirstRuns() {
   const { count } = readNumbers('README.md');
   const sets = JSON.parse(readFileSync(path.join(bench, 'sets.json'), 'utf8')).filter((s) => s.firstRun).map((s) => {
     const repeated = /Of the (\d+) false alarms, (\d+) were one mistake repeated: NotCooked did not know that Django REST framework/.exec(s.about);
-    return { name: s.name.replace(/ \(unseen\)| unseen/, ''), apps: s.apps.length, ...s.firstRun, vibe: /vibe coding/i.test(s.name), about: s.about, repeated: repeated && Number(repeated[2]) };
+    return { name: s.name.replace(/ \(unseen\)| unseen/, ''), apps: s.apps.length, ...s.firstRun, vibe: /vibe coding/i.test(s.name), cloud: /^cloud/i.test(s.name), about: s.about, repeated: repeated && Number(repeated[2]) };
   });
   const newest = sets.at(-1);
   const missed = 1 - newest.matched / newest.planted;
-  // The site says "about six in ten" and "fewer than half of the warnings" in words.
-  if (missed < 0.55 || missed > 0.65 || newest.matched / newest.reported >= 0.5) throw new Error(`The first run of "${newest.name}" has changed. Rewrite "six in ten" and "fewer than half" in apps/site.`);
+  // The site says "about half" in words, for the problems missed and for the warnings that were right.
+  if ([missed, newest.matched / newest.reported].some((x) => x < 0.45 || x > 0.55)) throw new Error(`The first run of "${newest.name}" has changed. Rewrite "about half" in apps/site.`);
   const sum = (key) => sets.filter((s) => s.vibe).reduce((n, s) => n + s[key], 0);
   const vibe = { apps: sum('apps'), planted: sum('planted'), matched: sum('matched') };
   const [checks, apps, planted, matched] = count(/The (\d+) "vibe coding" checks.+?, (\d+) apps, (\d+) planted problems.+?they found (\d+), so about half/);
@@ -254,7 +254,7 @@ page('checks.html', { title: `All ${ALL_RULES.length} rules | NotCooked`, descri
 page('design.html', { title: 'System design | NotCooked', description: `The ${checks.size} design checks NotCooked runs, compared with what Amazon, Google, Stripe, Slack, Shopify and Notion have published.`, body: designPage({ checks: [...checks.values()], kinds, read: REFERENCES_READ, gym, compared }), moving: { labels: LABELS } });
 page('agents.html', { title: 'For your agent | NotCooked', description: `What NotCooked does for AI coding agents: one file for one session, the code a task needs, ${TOOLS.length} tools it can use, and a guard that looks for commands that wipe data.`, body: agentsPage(data), moving: {} });
 page('why.html', { title: 'What goes wrong with AI-written apps | NotCooked', description: `${data.research.report} public pages that report a real problem with building software with AI, what checks for each, how attackers get in, and encryption that is past its date.`, body: whyPage(data), moving: { past: pastDate(data.today) } });
-page('results.html', { title: 'Test results | NotCooked', description: `First runs on apps NotCooked had never seen. In the newest test it found ${data.runs.newest.matched} of ${data.runs.newest.planted} planted problems, and missed about six in ten.`, body: resultsPage(data), moving: {} });
+page('results.html', { title: 'Test results | NotCooked', description: `First runs on apps NotCooked had never seen. In the newest test it found ${data.runs.newest.matched} of ${data.runs.newest.planted} planted problems.`, body: resultsPage(data), moving: {} });
 page('questions.html', { title: 'Questions | NotCooked', description: 'What people ask before they use NotCooked: whether code leaves the computer, whether it changes code, and what a clean report means.', body: questionsPage(data), moving: {} });
 page('404.html', { title: 'Page not found | NotCooked', description: 'This page does not exist.', body: '<section class="head" data-ground="ink"><div class="in"><h1>This page is cooked</h1><p class="lead">It does not exist, or its address has changed.</p><p><a class="go" href="index.html">Go to the home page</a><a class="go" href="checks.html">See all rules</a></p></div></section>' });
 

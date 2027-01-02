@@ -37,6 +37,26 @@ Not by itself. Attackers try `/admin` on every site, linked or not. The hole is 
 | A function that starts itself again, and the bill that follows | `self-trigger-loop` | [AWS on loops in Lambda](https://docs.aws.amazon.com/lambda/latest/dg/invocation-recursion.html) |
 | An id or a time that is worked out once and then given to every record | `frozen-default` | [a start-up that lost five days of sign-ups](https://asim.bearblog.dev/how-a-single-chatgpt-mistake-cost-us-10000/) |
 
+### Added on 2 January 2027
+
+A third, smaller round looked for holes that were still missing. Each source was checked again before it was listed here.
+
+| What happens | Check | Where it was seen |
+|---|---|---|
+| The sign-in check switches itself off when a setting is missing | `open-when-unset` | [METR, on attackers who got into its own systems](https://metr.org/blog/2026-08-31-security-update/) |
+| The page after the checkout gives the plan, paid or not | `unpaid-access` | [Ghostfolio's advisory](https://github.com/ghostfolio/ghostfolio/security/advisories/GHSA-j465-x2w3-wjj8) |
+| The same payment event adds the credits twice | `repeated-webhook` | [Stripe's documentation](https://docs.stripe.com/webhooks) |
+| The server believes the Supabase cookie without checking it | `jwt-unverified` | [Supabase's documentation](https://supabase.com/docs/guides/auth/server-side/nextjs) |
+| A search box writes its own filter | `sql-injection` | [Supabase's documentation](https://supabase.com/docs/reference/javascript/using-filters-or) |
+| A reset link leads to the attacker's site | `reset-link-host` | [ApostropheCMS's advisory](https://github.com/apostrophecms/apostrophe/security/advisories/GHSA-gf43-24g3-5hw2) |
+| A made-up name writes into your emails | `mail-html` | [Papra's advisory](https://github.com/papra-hq/papra/security/advisories/GHSA-6f8x-2rc9-vgh4) |
+| Anyone can listen to a live chat | `open-socket` | [the advisory of a WhatsApp gateway](https://github.com/farinchan/chatery_whatsapp/security/advisories/GHSA-q74m-w8p2-94cp) |
+| Anyone can use the tools of an MCP server | `open-mcp` | [147 of 179 servers found online](https://pluto.security/blog/wide-open-hundreds-of-mcps-exposing-root-shells-production-data-and-citizen-records-one-call-away/) |
+| A project runs planted code when it is opened | `runs-on-open` | [Pillar Security, on a real campaign](https://www.pillar.security/blog/your-agents-answer-to-hades-how-one-commit-hijacks-4-ai-coding-tools) |
+| Protection against bad packages is switched off | `install-guard-off` | [pnpm's documentation](https://pnpm.io/supply-chain-security) |
+
+`agent-redirect` has no case behind it here. It is included because one line in a project's settings is enough.
+
 Some dangers depend on what the owner wants, such as a cloud role with wide permissions or a sign-in open to every Microsoft account. `notcooked audit` lists those as questions to answer, not as findings.
 
 ## What it cannot see

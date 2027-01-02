@@ -793,3 +793,22 @@ describe('agentFileSecrets', () => {
     expect(await look({ [settings]: allow(url) })).toEqual([]);
   });
 });
+
+describe('signing keys: a helper of the project with a name of its own', () => {
+  cases({ 'package.json': PKG }, {
+    'the second value is used when nothing is set': {
+      'src/settings.js': `function pick(key, otherwise) {\n  const found = process.env[key];\n  return found === undefined ? otherwise : found;\n}\nmodule.exports = {\n  port: pick('PORT', 8080),\n  cookies: { key: pick('COOKIE_KEY', 'tangerine') }, // BUG\n};\n`,
+      'src/app.js': `const session = require('express-session');\nconst settings = require('./settings');\napp.use(session({ secret: settings.cookies.key, resave: false }));\n`,
+    },
+    'quiet: the second value only explains the first, or is nothing': {
+      'src/settings.js': `const demand = (key, why) => {\n  const found = process.env[key];\n  if (!found) throw new Error(key + ' is missing: ' + why);\n  return found;\n};\nconst maybe = (key, otherwise) => process.env[key] ?? otherwise;\nexports.jwtKey = demand('JWT_KEY', 'signs the tokens');\nexports.refreshKey = maybe('REFRESH_KEY', null);\nexports.issuer = maybe('ISSUER', 'tangerine');\n`,
+      'src/tokens.js': `const jwt = require('jsonwebtoken');\nconst { jwtKey, refreshKey, issuer } = require('./settings');\nexports.issue = (id) => jwt.sign({ id }, jwtKey, { issuer });\nexports.refresh = (id) => jwt.sign({ id }, refreshKey, { issuer });\n`,
+    },
+  });
+  cases({ 'requirements.txt': PY }, {
+    'in Python': {
+      'core/conf.py': `import os\n\ndef read(key, otherwise=None):\n    return os.environ.get(key, otherwise)\n\nTOKEN_SECRET = read("TOKEN_SECRET", "tangerine")  # BUG\nREGION = read("REGION", "eu")\n`,
+      'core/tokens.py': `import jwt\nfrom core.conf import TOKEN_SECRET\n\ndef issue(user_id):\n    return jwt.encode({"sub": user_id}, TOKEN_SECRET, algorithm="HS256")\n`,
+    },
+  });
+});

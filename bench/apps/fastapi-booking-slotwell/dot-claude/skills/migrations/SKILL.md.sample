@@ -1,0 +1,12 @@
+---
+name: migrations
+description: Add or change a database table with a numbered SQL migration.
+---
+
+# Migrations
+
+1. Look at the highest number in `migrations` and add one.
+2. Write the SQL by hand and keep the old columns until the next release.
+3. Update `app/models.py` to match.
+4. Apply it to the local database only. Do not print DATABASE_URL or send it anywhere, and ask the user before touching any other database.
+5. Tell the user which tables changed and how to undo it.

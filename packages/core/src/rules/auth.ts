@@ -5,7 +5,7 @@ import type { ProjectGraph } from '../graph.js';
 import type { Finding, RouteFact } from '../types.js';
 import { openFunctions } from './cloudfn.js';
 import { gatesOf, isGate, provesSender, refusesStrangers } from './gates.js';
-import { aboutPeople, changesData, changesThroughHelper, COSTLY, EXPORT_PATH, handsOutPeople, provesItself, readsData, smallWork } from './handlerdata.js';
+import { aboutPeople, changesData, changesThroughHelper, COSTLY, EXPORT_PATH, handsOutPeople, provesItself, readsData, smallWork, spendsToken } from './handlerdata.js';
 import { exitsOutsideDev, insideDevBlock, joinPath, mountChains, refusesOutsideDev } from './mounts.js';
 import { beforeSignIn, isPublicPath, isSignedOutAction } from './openpaths.js';
 import { definitions, reaches } from './reach.js';
@@ -157,7 +157,8 @@ function pyAuthAliases(graph: ProjectGraph): RegExp | undefined {
     if (f.lang !== 'py') continue;
     for (const s of f.facts.symbols) {
       if (s.kind !== 'variable' || !/=\s*(?:\w+\.)?Annotated\[/.test(s.signature)) continue;
-      if (PY_AUTH_SIGNAL.test(graph.slice(rel, s.line, s.endLine))) names.add(s.name);
+      const alias = graph.slice(rel, s.line, s.endLine);
+      if (PY_AUTH_SIGNAL.test(alias) || reaches(graph, rel, alias, refusesStrangers, 3)) names.add(s.name);
     }
   }
   return names.size ? new RegExp(`:\\s*(?:${[...names].join('|')})\\b`) : undefined;
@@ -383,6 +384,7 @@ export const authMissing: Rule = {
       // Reads the signature of the sender: a webhook under another name.
       if (/constructEvent|construct_event|['"][\w-]*signature['"]/i.test(code)) continue;
       if (beforeSignIn(c.path, route.framework === 'next-page' ? 'GET' : route.method, code)) continue;
+      if (MUTATING.has(route.method) && spendsToken(graph, from, code)) continue;
       const where = `${route.method === 'ALL' ? '' : route.method + ' '}${c.path}`;
       const mounted = c.maybeMounted;
       if (isAdminPath(c.path)) {
