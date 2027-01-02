@@ -36,7 +36,7 @@ import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import * as z from 'zod/v4';
 
 export const SERVER_NAME = 'notcooked-mcp-server';
-export const VERSION = '0.1.1';
+export const VERSION = '0.1.2';
 const CHARACTER_LIMIT = 25_000;
 
 enum ResponseFormat {

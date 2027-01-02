@@ -2,7 +2,7 @@
   "name": "notcooked-vscode",
   "displayName": "NotCooked",
   "description": "Security findings, agent-ready fixes, task context and coordination between AI coding agents, for AI-coded projects.",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "publisher": "notcooked",
   "license": "MIT",
   "engines": {
@@ -115,7 +115,7 @@
     "test:vscode": "node test/run.mjs"
   },
   "devDependencies": {
-    "@notcooked/lsp": "0.1.1",
+    "@notcooked/lsp": "0.1.2",
     "@types/vscode": "~1.100.0",
     "@vscode/test-electron": "^2.5.2",
     "@vscode/vsce": "^4.1.1",

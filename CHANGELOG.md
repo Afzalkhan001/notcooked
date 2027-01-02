@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.2
 
 - **Cloud:** NotCooked reads Terraform, CloudFormation, SAM, Serverless, CDK, Pulumi, Bicep, Kubernetes and compose files for AWS, Azure and Google Cloud. New rules: `open-port`, `open-trust`, `cloud-admin`, `secret-in-image`, `host-access` and `self-trigger-loop`.
 - **How attackers get in:** new rules `browser-only-admin`, `browser-login`, `trusted-caller`, `known-login`, `code-in-answer`, `project-served` and `exploited-package`. They come from [776 pages](docs/research-attacks.md) about break-ins and cloud accidents.

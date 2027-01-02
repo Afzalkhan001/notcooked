@@ -1,6 +1,6 @@
 {
   "name": "@notcooked/lsp",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "NotCooked language server: findings as diagnostics, fixes, claims and context for any LSP editor.",
   "license": "MIT",
   "type": "module",
@@ -22,7 +22,7 @@
     "!dist/test-helpers.*"
   ],
   "dependencies": {
-    "@notcooked/core": "0.1.1",
+    "@notcooked/core": "0.1.2",
     "vscode-languageserver": "^11.0.2",
     "vscode-languageserver-textdocument": "^1.0.16"
   },

@@ -40558,7 +40558,7 @@ var init_scan = __esm({
 });
 
 // packages/core/dist/report.js
-function toSarif(result, toolVersion = "0.1.1", prefix = "") {
+function toSarif(result, toolVersion = "0.1.2", prefix = "") {
   return {
     $schema: "https://json.schemastore.org/sarif-2.1.0.json",
     version: "2.1.0",
@@ -68517,7 +68517,7 @@ var init_server = __esm({
     init_stdio();
     init_v4();
     SERVER_NAME = "notcooked-mcp-server";
-    VERSION2 = "0.1.1";
+    VERSION2 = "0.1.2";
     CHARACTER_LIMIT = 25e3;
     (function(ResponseFormat2) {
       ResponseFormat2["MARKDOWN"] = "markdown";
@@ -69023,7 +69023,7 @@ ${line2}
 }
 
 // packages/cli/dist/index.js
-var VERSION3 = "0.1.1";
+var VERSION3 = "0.1.2";
 var program2 = new Command();
 program2.name("notcooked").description("Keep AI-coded projects fast, in sync and safe.").version(VERSION3);
 function rootOf(dir) {

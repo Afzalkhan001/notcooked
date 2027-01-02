@@ -1,6 +1,6 @@
 {
   "name": "notcooked",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Finds the security and quality mistakes AI-written code keeps making, and gives coding agents the context they need.",
   "license": "MIT",
   "type": "module",
@@ -14,8 +14,8 @@
     "!dist/test-helpers.*"
   ],
   "dependencies": {
-    "@notcooked/core": "0.1.1",
-    "@notcooked/mcp": "0.1.1",
+    "@notcooked/core": "0.1.2",
+    "@notcooked/mcp": "0.1.2",
     "commander": "^14.0.0"
   },
   "keywords": [

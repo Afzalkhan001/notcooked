@@ -13,7 +13,7 @@ const NOT_FOUND = 'No project with that id is open to you. Call notcooked_list_p
 
 export function buildServer(userId: string): McpServer {
   const server = new McpServer(
-    { name: 'notcooked', version: '0.1.1' },
+    { name: 'notcooked', version: '0.1.2' },
     {
       instructions:
         "NotCooked holds security and quality findings for the user's projects, uploaded from their machine or CI. " +
